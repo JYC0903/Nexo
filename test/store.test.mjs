@@ -73,6 +73,53 @@ test('全局、项目和对话记忆按范围生效，演示与真实项目隔�
   assert.doesNotMatch(md, /delete-me/)
   assert.match(md, /fact-project/)
 })
+test('同项目连续新建复用空白对话，切回旧对话或重启后仍复用，发消息后可再建', (t) => {
+  const { act, active, view, reopen } = fixture(t)
+  const original = active().id
+  act('chat')
+  const blank = active().id
+  const revision = view().revision
+  for (let i = 0; i < 15; i++) act('chat', { tid: original })
+  assert.equal(view().revision, revision)
+  assert.equal(view().threads.length, 2)
+  act('select', { tid: original })
+  reopen()
+  act('chat')
+  assert.equal(active().id, blank)
+  act('switch', { agent: 'claude' })
+  act('chat')
+  assert.equal(active().id, blank)
+  assert.equal(active().agent, 'claude')
+  act('send', { agent: 'claude', text: '测试' })
+  act('chat')
+  assert.notEqual(active().id, blank)
+  assert.equal(view().threads.length, 3)
+  act('chat')
+  assert.equal(view().threads.length, 3)
+})
+test('空白对话按项目隔离，命名、收藏或有专属记忆的会话不当成空白', (t) => {
+  const { act, active, view } = fixture(t)
+  act('chat')
+  const a = active().id
+  act('project', { kind: 'demo', name: 'B' })
+  const b = active().id
+  act('chat', { tid: a })
+  assert.equal(active().id, a)
+  act('chat', { tid: b })
+  assert.equal(active().id, b)
+  assert.equal(view().threads.length, 3)
+  for (const [type, opts] of [
+    ['rename', { title: '预留' }],
+    ['favorite', {}],
+    ['memory', { scope: 'chat', text: '私有备注' }],
+  ]) {
+    const previous = active().id
+    act(type, opts)
+    act('chat')
+    assert.notEqual(active().id, previous)
+    assert.equal(active().pid, view().projects[0].id)
+  }
+})
 test('每个真实文件夹复用一个项目，路径别名和重启后仍定位最近更新的对话', async (t) => {
   const { act, view, path, reopen, active } = fixture(t, async () => ({ text: '完成' }))
   const folder = mkdtempSync(join(path, '项目 A '))
@@ -84,6 +131,10 @@ test('每个真实文件夹复用一个项目，路径别名和重启后仍定�
   assert.equal(project.name, basename(folder))
   assert.deepEqual(project.dirs, [realpathSync(folder)])
   const first = view().active
+  act('chat')
+  assert.equal(view().active, first)
+  act('send', { agent: 'claude', text: '开始', confirmed: true })
+  await tick()
   act('chat')
   const second = view().active
   assert.notEqual(first, second)

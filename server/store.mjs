@@ -259,6 +259,20 @@ export function openStore(home, run) {
         s.active = t.id
         break
       case 'chat': {
+        // Resolve against current state, even when several clicks carry the same stale tid.
+        const reusable = (x) =>
+          x.pid === p.id &&
+          x.title === '新对话' &&
+          !x.favorite &&
+          x.messages.every((m) => m.role === 'switch') &&
+          !s.memory.some((m) => m.scope === 'chat' && m.tid === x.id)
+        const current = s.threads.find((x) => x.id === s.active)
+        if (current && reusable(current)) return view()
+        const blank = s.threads.find(reusable)
+        if (blank) {
+          s.active = blank.id
+          break
+        }
         const x = thread(p.id)
         x.agent = t.agent
         append(x)

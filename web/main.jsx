@@ -174,8 +174,13 @@ function App() {
     if (result) {
       accept(result)
       fail('')
-      if (type === 'project') {
-        setRecent(false)
+      if (type === 'chat') {
+        setModal('')
+        setPanel('')
+        input.current?.focus()
+      }
+      if (type === 'project' || type === 'chat') {
+        if (type === 'project') setRecent(false)
         const active = result.threads.find((x) => x.id === result.active)
         if (active) setFold((prev) => ({ ...prev, [active.pid]: false }))
       }
