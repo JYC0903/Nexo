@@ -37,6 +37,7 @@ import * as ThreadLaunchService from "../../../orchestration-v2/ThreadLaunchServ
 import * as Digest from "effect/crypto/Digest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Schema from "effect/Schema";
+import * as SqlClient from "effect/sql/SqlClient";
 import { McpSchema, Tool, Toolkit } from "effect/ai";
 import * as ProjectService from "../../../project/ProjectService.ts";
 import * as ProjectCloneTracker from "../../../project/ProjectCloneTracker.ts";
@@ -251,7 +252,24 @@ const ThreadImportTool = Tool.make("t3_thread_import", {
   // A linked environment's handoff calls this; nothing else is offered it.
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.linkedCallersOnly);
 
+const MemorySuggestTool = Tool.make("t3_memory_suggest", {
+  description:
+    "Only if project capture is enabled: propose a durable project decision explicitly confirmed by the user in this turn. One concise fact, no private data, credentials, tool output or guesses. A person must review it before any future recall. Never approves, reads or overwrites memory.",
+  parameters: Schema.Struct({ text: TrimmedNonEmptyString.check(Schema.isMaxLength(360)) }),
+  success: Schema.Struct({ status: Schema.Literals(["submitted", "disabled", "full"]) }),
+  failure: OrchestratorMcpFailure,
+  failureMode: "return" as const,
+  dependencies: [
+    McpInvocationContext.McpInvocationContext,
+    ThreadManagementService.ThreadManagementService,
+    SqlClient.SqlClient,
+  ],
+})
+  .annotate(Tool.Destructive, false)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
+
 export const ProjectToolkit = Toolkit.make(
+  MemorySuggestTool,
   ThreadLaunchTool,
   ThreadImportTool,
   ProjectListTool,

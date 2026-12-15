@@ -5,6 +5,9 @@ import { expect, it } from "@effect/vitest";
 import {
   EnvironmentId,
   EventId,
+  NodeId,
+  ProviderThreadId,
+  RunAttemptId,
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
@@ -21,6 +24,15 @@ import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Stream from "effect/Stream";
 
+import * as SqlClient from "effect/sql/SqlClient";
+import {
+  makeMessage,
+  makeRun,
+  TEST_PROVIDER_DRIVER,
+} from "../../../../testkit/PersistenceFixtures.ts";
+import { manageMemoryWithPreview } from "../../../memory/MemoryContext.ts";
+import { manageMemory } from "../../../memory/MemoryStore.ts";
+import * as EventSink from "../../../orchestration-v2/EventSink.ts";
 import * as McpToolkitSupport from "../../../../testkit/McpToolkitSupport.ts";
 import { OrchestratorRuntimeModeAboveCeilingError } from "../../../orchestration-v2/Orchestrator.ts";
 import * as ProjectStore from "../../../orchestration-v2/ProjectStore.ts";
@@ -1039,4 +1051,131 @@ it.effect("a project read reports the automatic pull that Settings applies", () 
       expect(result.at(-1)?.result).toMatchObject({ id: projectId, autoPull: true });
     }),
   ),
+);
+
+it.effect(
+  "only a local live thread can propose a memory; its project opt-in and review are mandatory",
+  () =>
+    Effect.gen(function* () {
+      const text = "Deployment remote: Gitee";
+      const outsider = yield* clientLaunchHarness({
+        runtimeModeCeiling: "full-access",
+        launched: [],
+      });
+      const denied = yield* outsider.call("t3_memory_suggest", { text });
+      expect(denied.at(-1)?.result).toMatchObject({ code: "thread_credential_required" });
+      const threadId = ThreadId.make("thread:memory");
+      const runId = RunId.make("run:memory");
+      const shell = {
+        ...liveThreadShell(threadId, { activeRunId: runId }),
+        projectId: outsider.projectId,
+      };
+      const { projectId, built, call } = yield* clientLaunchHarness({
+        runtimeModeCeiling: "full-access",
+        launched: [],
+        callerThread: shell,
+      });
+      const sql = yield* SqlClient.SqlClient.pipe(Effect.provideContext(built));
+      const events = yield* EventSink.EventSinkV2.pipe(Effect.provideContext(built));
+      const occurredAt = shell.createdAt;
+      const activeAttemptId = RunAttemptId.make("memory:attempt");
+      const nodeId = NodeId.make("memory:node");
+      const run = makeRun(threadId, runId, occurredAt, {
+        status: "running",
+        activeAttemptId,
+        providerInstanceId: shell.providerInstanceId,
+      });
+      yield* events.write({
+        events: [
+          {
+            id: EventId.make("memory:thread"),
+            type: "thread.created",
+            threadId,
+            occurredAt,
+            payload: idleThreadProjection(shell).thread,
+          },
+          {
+            id: EventId.make("memory:run"),
+            type: "run.created",
+            threadId,
+            runId,
+            occurredAt,
+            payload: run,
+          },
+          {
+            id: EventId.make("memory:attempt"),
+            type: "run-attempt.created",
+            threadId,
+            runId,
+            nodeId,
+            driver: TEST_PROVIDER_DRIVER,
+            occurredAt,
+            payload: {
+              id: activeAttemptId,
+              runId,
+              attemptOrdinal: 1,
+              rootNodeId: nodeId,
+              providerInstanceId: shell.providerInstanceId,
+              providerThreadId: ProviderThreadId.make("provider:memory"),
+              providerTurnId: null,
+              reason: "initial",
+              status: "running",
+              startedAt: occurredAt,
+              completedAt: null,
+            },
+          },
+          {
+            id: EventId.make("memory:message"),
+            type: "message.updated",
+            threadId,
+            runId,
+            occurredAt,
+            payload: makeMessage(threadId, run.userMessageId, occurredAt, {
+              role: "user",
+              runId,
+              text: "Use Gitee for deployment.",
+            }),
+          },
+        ],
+      });
+      const submit = call("t3_memory_suggest", { text });
+      expect((yield* submit).at(-1)?.result).toEqual({ status: "disabled" });
+      yield* manageMemory(sql, {
+        projectId,
+        action: { type: "settings", capture: true, recall: false },
+      });
+      expect((yield* submit).at(-1)?.result).toEqual({ status: "submitted" });
+      const projects = yield* Project.ProjectService.pipe(Effect.provideContext(built));
+      const threads = yield* ThreadManagement.ThreadManagementService.pipe(
+        Effect.provideContext(built),
+      );
+      const preview = manageMemoryWithPreview(sql, projects, threads, {
+        projectId,
+        threadId,
+        action: { type: "preview", query: "deployment" },
+      });
+      const pending = yield* preview;
+      expect(pending.preview).toEqual([]);
+      expect(pending.items).toMatchObject([
+        { status: "pending", text, sourceThreadId: threadId, sourceMessageId: run.userMessageId },
+      ]);
+      const entry = pending.items[0]!;
+      yield* manageMemory(sql, {
+        projectId,
+        action: { type: "approve", id: entry.id, revision: entry.revision, text, pinned: false },
+      });
+      expect((yield* preview).preview).toEqual([entry.id]);
+      const mismatch = yield* Effect.flip(
+        manageMemoryWithPreview(
+          sql,
+          projects,
+          {
+            getThreadShell: () =>
+              Effect.succeed({ ...shell, projectId: ProjectId.make("elsewhere") }),
+          },
+          { projectId, threadId, action: { type: "list" } },
+        ),
+      );
+      expect(mismatch.reason).toBe("missing");
+    }),
 );

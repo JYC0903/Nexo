@@ -23,6 +23,10 @@ import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
+import * as SqlClient from "effect/sql/SqlClient";
+import { isMemoryTurn } from "../../../orchestration-v2/memoryTurn.ts";
+import { submitMemorySuggestion } from "../../../memory/MemoryStore.ts";
+import { isSensitiveMemory } from "../../../memory/memoryText.ts";
 import { OrchestratorRuntimeModeAboveCeilingError } from "../../../orchestration-v2/Orchestrator.ts";
 import { outputRequestProblem } from "../../../orchestration-v2/runOutput.ts";
 import { runOutcome } from "../../../orchestration-v2/RestartBackgroundNote.ts";
@@ -713,7 +717,54 @@ const launchesThread = McpToolAccess.startsThreads(
   "stamped",
 );
 
+// Only a live local agent may submit a candidate. Never accept the scope, project,
+// thread, source or replacement from a tool call, or echo private memory in its result.
+const suggestMemory = Effect.fn("mcp.suggestMemory")(function* ({
+  text,
+}: {
+  readonly text: string;
+}) {
+  const { scope, caller, threads } = yield* readCaller();
+  const denied = () =>
+    new OrchestratorMcpFailure({
+      code: "capability_denied",
+      message: "Memory suggestions require a direct user turn in this project.",
+    });
+  if (
+    !caller ||
+    !scope.thread ||
+    scope.thread.subagent ||
+    caller.activeRunId === null ||
+    caller.archivedAt !== null
+  )
+    return yield* denied();
+  const { runs, attempts, thread } = yield* threads
+    .getThreadRecords(caller.id, ["runs", "attempts"], { runIds: [caller.activeRunId] })
+    .pipe(Effect.mapError(unavailable));
+  const run = runs.find((entry) => entry.id === caller.activeRunId);
+  const attempt = attempts.find(
+    (entry) => entry.id === run?.activeAttemptId && entry.runId === run?.id,
+  );
+  if (!run || !attempt || attempt.providerInstanceId !== scope.thread.providerInstanceId)
+    return yield* denied();
+  const messages = yield* threads
+    .getMessagesById(caller.id, [run.userMessageId])
+    .pipe(Effect.mapError(unavailable));
+  const message = messages.get(run.userMessageId);
+  if (!message || !isMemoryTurn({ thread, run, attempt, message }) || isSensitiveMemory(text))
+    return yield* denied();
+  const sql = yield* SqlClient.SqlClient;
+  const status = yield* submitMemorySuggestion(sql, {
+    projectId: thread.projectId,
+    threadId: thread.id,
+    messageId: message.id,
+    candidates: [text],
+  }).pipe(Effect.mapError(unavailable));
+  return { status };
+});
+
 export const layer = McpToolAccess.toLayer(ProjectToolkit, {
+  t3_memory_suggest: McpToolAccess.actsAsCaller(suggestMemory),
   t3_thread_launch: McpToolAccess.afterForwarding(
     launchesThread,
     (input, environmentId, launched) =>

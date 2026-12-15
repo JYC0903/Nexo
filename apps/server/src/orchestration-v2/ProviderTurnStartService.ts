@@ -37,6 +37,7 @@ import * as Path from "effect/Path";
 import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
+import * as SqlClient from "effect/sql/SqlClient";
 import * as EffectAcpErrors from "effect-acp/errors";
 
 import * as ServerConfig from "../config.ts";
@@ -46,6 +47,7 @@ import {
 } from "./Adapters/ClaudeAdapter.ts";
 import { withTurnStartLease, withTurnStartReservation } from "../workspace/workspaceLease.ts";
 import * as GitWorkflowService from "../git/GitWorkflowService.ts";
+import { prepareMemoryContext } from "../memory/MemoryContext.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.ts";
 import * as ProviderAuthService from "../provider/ProviderAuthService.ts";
@@ -71,6 +73,7 @@ import {
   DEFAULT_HANDOFF_TOKEN_CAP,
   handoffTokenCapConfig,
   handoffBudget,
+  historyCost,
   attachmentTokenAllowance,
   estimateTextTokens,
   contextUsageForHandoff,
@@ -86,6 +89,7 @@ import {
 import { isProviderCommand, outputInstructions } from "./runOutput.ts";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
+import { isMemoryTurn, withTurnMemory } from "./memoryTurn.ts";
 import { restartSteerPrompt } from "./restartSteerPrompt.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import { unsentManualContinuationSource } from "@t3tools/shared/orchestrationV2ManualContinuation";
@@ -447,6 +451,7 @@ export const layer: Layer.Layer<
   | Path.Path
   | ServerConfig.ServerConfig
   | ServerSettings.ServerSettingsService
+  | SqlClient.SqlClient
   | GitWorkflowService.GitWorkflowService
   | ProjectService.ProjectService
   | ProjectSetupScriptRunner.ProjectSetupScriptRunner
@@ -481,6 +486,7 @@ export const layer: Layer.Layer<
     const turnItemPositions = yield* TurnItemPositionStore.TurnItemPositionStoreV2;
     const backgroundCompactions = yield* BackgroundCompactionService.BackgroundCompactions;
     const serverSettings = yield* ServerSettings.ServerSettingsService;
+    const sql = yield* SqlClient.SqlClient;
 
     // Build draining callbacks outside startup scope so they cannot retain full thread history.
     const makeRunControls = (input: {
@@ -2017,6 +2023,7 @@ export const layer: Layer.Layer<
         return {
           sameNativeThread,
           handoffUsage,
+          modelContextWindow,
           deliveredItemIds,
           coveredItemIds,
           acceptedAttempts,
@@ -3021,6 +3028,16 @@ export const layer: Layer.Layer<
       if (!runningWrite.committed) {
         return;
       }
+      // Only the winning start captures the original prompt. Never store recalled private
+      // notes as user text, into a handoff or in a projection used by timeline and search.
+      const memoryContext = isMemoryTurn({ thread: projection.thread, run, attempt, message })
+        ? yield* prepareMemoryContext(sql, {
+            projectId: projection.thread.projectId,
+            threadId,
+            messageId: message.id,
+            text: message.text,
+          })
+        : "";
       // Delegated (app_owned) children run their own runs; getTurnStartContext selects only routable provider-native routes.
       const { routableSubagents } = projection;
       const persistHandoff = Effect.fn("ProviderTurnStartService.persist")(function* (
@@ -3049,6 +3066,7 @@ export const layer: Layer.Layer<
       // A turn recovered in a fresh native session delivers to that session instead.
       let deliveryTarget = {
         providerThread: runningProviderThread,
+        modelContextWindow: handoffContext.modelContextWindow,
         budget,
         deliveredItemIds,
         retryHandoff,
@@ -3057,6 +3075,7 @@ export const layer: Layer.Layer<
         function* (turnInput: Parameters<typeof session.startTurn>[0], compact = false) {
           const { providerThread: targetThread, retryHandoff } = deliveryTarget;
           const retryHandoffIds = new Set(retryHandoff.handoffs.map((handoff) => handoff.id));
+          let injectedBytes = 0;
           const delivery = yield* deliverContextHandoffs({
             handoffs: [...effectiveHandoffs, ...retryHandoff.handoffs],
             deferInline: compact || slashCommand,
@@ -3067,11 +3086,18 @@ export const layer: Layer.Layer<
             ...(session.injectHistory === undefined
               ? {}
               : {
-                  inject: (history: ProviderAdapter.ProviderAdapterHistoricalContext) =>
-                    session.injectHistory!({
+                  inject: Effect.fn("ProviderTurnStartService.injectHistory")(function* (
+                    history: ProviderAdapter.ProviderAdapterHistoricalContext,
+                  ) {
+                    const injected = yield* session.injectHistory!({
                       providerThread: targetThread,
                       ...history,
-                    }),
+                    });
+                    if (injected && memoryContext !== "") {
+                      injectedBytes = historyCost(history.messages, history.context);
+                    }
+                    return injected;
+                  }),
                 }),
             persist: persistHandoff,
           });
@@ -3091,9 +3117,6 @@ export const layer: Layer.Layer<
             ),
             ...(sideChatContext === "" || sideChatHandoff === undefined ? [] : [sideChatHandoff]),
           ];
-          const context = [delivery.context, sideChatContext, turnContext]
-            .filter((part) => part !== "")
-            .join("\n\n");
           const { restartContinuationOfRunId: _resumedRunId, ...promptedInput } = turnInput;
           const startInput = noteContinuation ? promptedInput : turnInput;
           const { resume: _resume, ...contextInput } = startInput;
@@ -3105,6 +3128,22 @@ export const layer: Layer.Layer<
                   (missed) =>
                     !turnInput.message.attachments.some((current) => current.id === missed.id),
                 );
+          const requiredContext = [delivery.context, sideChatContext, turnContext]
+            .filter((part) => part !== "")
+            .join("\n\n");
+          const context =
+            memoryContext === "" || compact || slashCommand
+              ? requiredContext
+              : withTurnMemory({
+                  context: requiredContext,
+                  memory: memoryContext,
+                  userText,
+                  injectedBytes,
+                  tokenCap,
+                  providerThread: targetThread,
+                  modelContextWindow: deliveryTarget.modelContextWindow,
+                  attachments: [...missedAttachments, ...turnInput.message.attachments],
+                });
           // Like pending history, pending images need a prompt; native resume carries none.
           const prompted = context !== "" || missedAttachments.length > 0;
           // A resume that must be prompted still needs a request, or the agent has nothing to do.
@@ -3293,6 +3332,7 @@ export const layer: Layer.Layer<
           effectiveHandoffs = withRecoveryHandoff(handoff);
           deliveryTarget = {
             providerThread: recoveredThread,
+            modelContextWindow: freshContext.modelContextWindow,
             budget: freshContext.budget,
             deliveredItemIds: freshContext.deliveredItemIds,
             retryHandoff: yield* prepareRetryHandoff(freshContext),
@@ -3312,9 +3352,10 @@ export const layer: Layer.Layer<
               }),
         ),
       );
-      const deliverySession = carriesPendingContext
-        ? makeDeliverySession(session, startWithHandoffs)
-        : session;
+      const deliverySession =
+        carriesPendingContext || memoryContext !== ""
+          ? makeDeliverySession(session, startWithHandoffs)
+          : session;
       return runExecution.startRootRun({
         commandId: CommandId.make(`command:effect:provider-turn.start:${run.id}`),
         appThread: projection.thread,
