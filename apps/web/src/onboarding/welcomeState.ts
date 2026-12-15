@@ -1,4 +1,4 @@
-import type { EnvironmentId } from "@t3tools/contracts";
+import { AgentSessionHistoryRange, type EnvironmentId } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 
 /**
@@ -11,6 +11,7 @@ export const WelcomeImportSelection = Schema.Struct({
   keys: Schema.Array(Schema.String),
   // Unchecking the main box also leaves out projects found later, until it is checked again.
   optedOut: Schema.Boolean,
+  range: Schema.optionalKey(AgentSessionHistoryRange),
 });
 export type WelcomeImportSelection = typeof WelcomeImportSelection.Type;
 

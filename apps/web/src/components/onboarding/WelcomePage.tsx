@@ -1,6 +1,7 @@
 import { useAuth } from "@clerk/react";
 import { useAtomValue } from "@effect/atom-react";
 import type {
+  AgentSessionHistoryRange,
   AgentSessionProjectCandidate,
   EnvironmentId,
   ProjectId,
@@ -94,6 +95,7 @@ import {
   useManagedPolicy,
 } from "../../state/managedPolicy";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
+import { checkedThisLaunch, useHistorySync } from "../../onboarding/historySync";
 import { useProjectScans } from "../../onboarding/useProjectScans";
 import { projectEnvironment } from "../../state/projects";
 import { serverEnvironment } from "../../state/server";
@@ -183,12 +185,17 @@ export function WelcomePage({
   const [scanRequested, setScanRequested] = useState(
     () => storedSelection !== null || reviewProjects,
   );
-  const scans = useProjectScans(scanRequested ? [environmentId] : []);
+  const [sync, saveSync] = useHistorySync(environmentId);
+  const [syncSelected, setSyncSelected] = useState(false);
+  const [historyRange, setHistoryRange] = useState<AgentSessionHistoryRange>(
+    () => storedSelection?.range ?? sync?.range ?? "30d",
+  );
+  const scans = useProjectScans(scanRequested ? [environmentId] : [], historyRange);
   // The page keeps its own copy, so a failed write (a full quota) cannot undo a choice.
   const [importSelection, setImportSelectionState] = useState(storedSelection);
   const setImportSelection = (next: WelcomeImportSelection | null) => {
     setImportSelectionState(next);
-    storeSelection(next);
+    storeSelection(next === null ? null : { ...next, range: historyRange });
   };
   const [isImporting, setIsImporting] = useState(false);
   // True from Start until the landing; leaving earlier would drop the import or the landing.
@@ -279,6 +286,16 @@ export function WelcomePage({
   };
   const projectImport = useProjectImport({
     scans,
+    historyRange,
+    onImported: (projects) => {
+      if (!isPrimary || !syncSelected || projects.length === 0) return;
+      checkedThisLaunch.add(environmentId);
+      saveSync({
+        range: historyRange,
+        reviewedAt: scans[0]?.data?.scannedAt ?? new Date().toISOString(),
+        projects,
+      });
+    },
     importSelection,
     onImportSelectionChange: setImportSelection,
     isImporting,
@@ -301,6 +318,8 @@ export function WelcomePage({
     projectImport.setSelectedKeys(new Set(selected.map((candidate) => candidate.key)));
     void projectImport.runImport(selected);
   };
+  const pendingReview =
+    scanRequested && projectsOpen && scans.some((scan) => scan.isPending && scan.data === null);
   const cancelable = onCancel !== undefined;
   const cancel = useEffectEvent((event: KeyboardEvent) => {
     if (event.key !== "Escape" || event.defaultPrevented || event.isComposing) return;
@@ -336,13 +355,87 @@ export function WelcomePage({
             {projectsOpen ? (
               <div id={`projects:${environmentId}`}>
                 {scanRequested ? (
-                  <ProjectsSection
-                    environmentId={environmentId}
-                    scan={scans[0]}
-                    projectImport={projectImport}
-                    isImporting={isImporting}
-                    initiallyReviewing={reviewProjects}
-                  />
+                  <>
+                    <div className="mt-6 flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-sm font-medium">
+                        <T>History range</T>
+                      </span>
+                      <div
+                        className="flex rounded-lg bg-muted p-1"
+                        role="group"
+                        aria-label={gt`History range`}
+                      >
+                        {(["30d", "90d", "all"] as const).map((range) => (
+                          <Button
+                            key={range}
+                            size="xs"
+                            variant={historyRange === range ? "outline" : "ghost"}
+                            disabled={isImporting}
+                            aria-pressed={historyRange === range}
+                            onClick={() => {
+                              if (range === historyRange) return;
+                              setHistoryRange(range);
+                              setSyncSelected(false);
+                            }}
+                          >
+                            {range === "30d"
+                              ? gt`Last 30 days`
+                              : range === "90d"
+                                ? gt`Last 90 days`
+                                : gt`All history`}
+                          </Button>
+                        ))}
+                      </div>
+                    </div>
+                    <ProjectsSection
+                      key={historyRange}
+                      environmentId={environmentId}
+                      scan={scans[0]}
+                      projectImport={projectImport}
+                      isImporting={isImporting}
+                      initiallyReviewing={reviewProjects || historyRange !== "30d"}
+                    />
+                    {isPrimary && sync ? (
+                      <div className="flex items-center justify-between gap-2 pt-3 text-xs text-muted-foreground">
+                        <span>
+                          <T>Startup sync is on for previously selected projects.</T>
+                        </span>
+                        <Button
+                          size="xs"
+                          variant="outline"
+                          disabled={isImporting}
+                          onClick={() => {
+                            saveSync(null);
+                            setSyncSelected(false);
+                          }}
+                        >
+                          <T>Stop syncing</T>
+                        </Button>
+                      </div>
+                    ) : null}
+                    {isPrimary && projectImport.canWrite && projectImport.candidates.length > 0 ? (
+                      <label className="mt-3 flex items-start gap-3 rounded-lg border border-border/60 p-3">
+                        <Checkbox
+                          checked={syncSelected && selected.length > 0}
+                          disabled={isImporting || selected.length === 0}
+                          onCheckedChange={(checked) => setSyncSelected(checked === true)}
+                        />
+                        <span className="flex flex-col gap-1">
+                          <span className="text-sm font-medium">
+                            {sync
+                              ? gt`Replace startup sync with this selection`
+                              : gt`Sync selected projects on startup`}
+                          </span>
+                          <span className="text-xs text-muted-foreground">
+                            <T>
+                              Scan agent history when this browser opens the workspace. Only import
+                              from selected folders. New projects require review.
+                            </T>
+                          </span>
+                        </span>
+                      </label>
+                    ) : null}
+                  </>
                 ) : (
                   <FindProjectsSection
                     environmentId={environmentId}
@@ -368,11 +461,15 @@ export function WelcomePage({
                   </InlineButton>
                 )}
                 {agentReady ? null : (
-                  <InlineButton tone="muted" disabled={isImporting} onClick={start}>
+                  <InlineButton
+                    tone="muted"
+                    disabled={isImporting || pendingReview}
+                    onClick={start}
+                  >
                     <T>Start without an agent</T>
                   </InlineButton>
                 )}
-                <Button disabled={!agentReady || isImporting} onClick={start}>
+                <Button disabled={!agentReady || isImporting || pendingReview} onClick={start}>
                   {isImporting
                     ? selected.length > 0
                       ? gt`Importing…`
@@ -1078,7 +1175,11 @@ function ProjectsSection({
           {m(SCAN_LIMIT_MESSAGE)}
         </p>
       </WelcomeSection>
-    ) : null;
+    ) : (
+      <p className="mt-4 text-sm text-muted-foreground" role="status">
+        <T>No sessions in this range. Try a longer range or check your agents.</T>
+      </p>
+    );
   }
 
   const allKeys = candidates.map((candidate) => candidate.key);
@@ -1616,6 +1717,8 @@ const IMPORT_PERMISSION_MESSAGE = msg("This connection cannot import projects or
 // second Start resumes instead of recreating projects.
 function useProjectImport({
   scans,
+  historyRange,
+  onImported,
   importSelection,
   onImportSelectionChange,
   isImporting,
@@ -1624,6 +1727,8 @@ function useProjectImport({
   onDone,
 }: {
   readonly scans: ReturnType<typeof useProjectScans>;
+  readonly historyRange: AgentSessionHistoryRange;
+  readonly onImported: (projects: { projectId: ProjectId; path: string }[]) => void;
   readonly importSelection: WelcomeImportSelection | null;
   readonly onImportSelectionChange: (next: WelcomeImportSelection) => void;
   readonly isImporting: boolean;
@@ -1811,7 +1916,7 @@ function useProjectImport({
         }
         const threadImportResult = await importThreads({
           environmentId,
-          input: { projectId, expectedWorkspaceRoot: candidate.path },
+          input: { projectId, expectedWorkspaceRoot: candidate.path, historyRange },
         });
         if (importGeneration !== importGenerationRef.current) return false;
         if (threadImportResult._tag === "Success") {
@@ -1842,6 +1947,12 @@ function useProjectImport({
       holdPageRef.current = false;
     });
     if (!completed) return;
+    onImported(
+      selection.flatMap((candidate) => {
+        const project = importedProjects.get(candidate.key);
+        return project ? [{ projectId: project.projectId, path: candidate.path }] : [];
+      }),
+    );
     for (const scan of scans) {
       if (refreshEnvironments.has(scan.environmentId)) scan.refresh();
     }

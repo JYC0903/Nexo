@@ -473,7 +473,24 @@ describe("omitOlderSettledShells", () => {
           settledAt: null,
         });
         const old = row("old", 30);
-        const all = [...newest, old, remoteParent, remoteChildParent, idleChild];
+        const imported = row("import:codex:old", 40, {
+          historyOrigin: "v1_import",
+          latestRunId: null,
+        });
+        const resettled = row("import:codex:manual", 38, {
+          historyOrigin: "v1_import",
+          latestRunId: null,
+          unsettledAt: DateTime.makeUnsafe(60 * DAY),
+        });
+        const all = [
+          ...newest,
+          old,
+          imported,
+          resettled,
+          remoteParent,
+          remoteChildParent,
+          idleChild,
+        ];
         const { snapshot } = yield* loadSubscriberShellSnapshot({
           sql,
           listShellIndex: Effect.succeed(
@@ -500,10 +517,11 @@ describe("omitOlderSettledShells", () => {
         });
         expect(snapshot.threads.map((thread) => thread.id)).toEqual([
           ...newest.map((thread) => thread.id),
+          "import:codex:old",
           "remote-parent",
           "remote-child-parent",
         ]);
-        expect(snapshot.olderSettled?.counts).toEqual([{ projectId: "project-a", count: 2 }]);
+        expect(snapshot.olderSettled?.counts).toEqual([{ projectId: "project-a", count: 4 }]);
       }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
   );
 });

@@ -11,6 +11,7 @@ import {
   ProviderInstanceId,
   resolveProviderInstanceEnabled,
   trimAsciiWhitespace,
+  type AgentSessionHistoryRange,
   type AgentSessionProjectCandidate,
   type AgentSessionProjectGit,
   type AgentSessionScanResult,
@@ -84,7 +85,12 @@ const MAX_METADATA_BYTES_PER_SOURCE = 64 * 1024 * 1024;
 const MAX_METADATA_OPERATIONS_PER_SOURCE = MAX_TRANSCRIPTS_PER_SOURCE * 4;
 const MAX_METADATA_RECORDS_PER_SOURCE = 100_000;
 const MAX_METADATA_RECORDS_PER_TRANSCRIPT = 1_000;
-const RECENT_THREAD_WINDOW_MS = 30 * 24 * 60 * 60 * 1000;
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+function historyCutoff(nowMs: number, range: AgentSessionHistoryRange) {
+  return range === "all" ? Number.NEGATIVE_INFINITY : nowMs - (range === "90d" ? 90 : 30) * DAY_MS;
+}
+
 // Screenshot-heavy transcripts can reach GiB; select fields while streaming to avoid allocating payloads.
 const MAX_IMPORTED_TRANSCRIPT_BYTES = 4 * 1024 * 1024 * 1024;
 const MAX_IMPORTED_MESSAGES = 200;
@@ -254,10 +260,13 @@ export type AgentSessionRecentThread =
 export class AgentSessionScanner extends Context.Service<
   AgentSessionScanner,
   {
-    readonly scan: Effect.Effect<AgentSessionScanResult, AgentSessionScanError>;
+    readonly scan: (
+      historyRange?: AgentSessionHistoryRange,
+    ) => Effect.Effect<AgentSessionScanResult, AgentSessionScanError>;
     readonly recentThreads: (
       workspaceRoot: string,
       completedSources?: ReadonlyArray<AgentSessionImportSource>,
+      historyRange?: AgentSessionHistoryRange,
     ) => Stream.Stream<AgentSessionRecentThread, AgentSessionScanError>;
   }
 >()("t3/project/AgentSessionScanner") {}
@@ -2152,9 +2161,32 @@ export const make = Effect.gen(function* () {
 
   let cachedCandidates: Effect.Success<ReturnType<typeof collectCandidates>> | null = null;
 
-  const scan: AgentSessionScanner["Service"]["scan"] = Effect.gen(function* () {
+  const scan = Effect.fn("AgentSessionScanner.scan")(function* (
+    historyRange?: AgentSessionHistoryRange,
+  ) {
     cachedCandidates = yield* collectCandidates();
-    const { candidates: raw, truncated } = cachedCandidates;
+    const { candidates: discovered, truncated } = cachedCandidates;
+    const nowMs = DateTime.toEpochMillis(yield* DateTime.now);
+    // Keep the full discovery cache for other ranges and inherited Codex rollouts.
+    // The legacy scan counted all transcripts, even when its import only read 30 days.
+    const cutoffMs = historyCutoff(nowMs, historyRange ?? "all");
+    const raw =
+      historyRange === undefined
+        ? discovered
+        : discovered.flatMap((candidate) => {
+            const matching = candidate.transcripts.flatMap(({ mtimeMs }) =>
+              mtimeMs !== null && mtimeMs >= cutoffMs && mtimeMs <= nowMs ? [mtimeMs] : [],
+            );
+            return matching.length === 0
+              ? []
+              : [
+                  {
+                    ...candidate,
+                    threadCount: matching.length,
+                    lastActiveAtMs: Math.max(...matching),
+                  },
+                ];
+          });
 
     const merged = new Map<
       string,
@@ -2259,6 +2291,7 @@ export const make = Effect.gen(function* () {
   const prepareRecentThreads = Effect.fn("AgentSessionScanner.prepareRecentThreads")(function* (
     workspaceRoot: string,
     completedSources: ReadonlyArray<AgentSessionImportSource>,
+    historyRange: AgentSessionHistoryRange | undefined,
   ) {
     const root = path.resolve(expandHomePath(workspaceRoot, homeDir));
     const realRoot = yield* fileSystem.realPath(root).pipe(Effect.orElseSucceed(() => root));
@@ -2267,7 +2300,7 @@ export const make = Effect.gen(function* () {
     }
     const rootIdentity = yield* directoryIdentity(root);
     const nowMs = DateTime.toEpochMillis(yield* DateTime.now);
-    const cutoffMs = nowMs - RECENT_THREAD_WINDOW_MS;
+    const cutoffMs = historyCutoff(nowMs, historyRange ?? "30d");
 
     // Imports recorded since a budget-truncated collection can free budget for transcripts it cut off.
     const cached = cachedCandidates;
@@ -2470,7 +2503,11 @@ export const make = Effect.gen(function* () {
           const completed = completedByFile.get(
             `${candidate.providerInstanceId}\0${transcript.filePath}`,
           );
-          if (completed === undefined && (transcriptsRemaining === 0 || bytesRemaining === 0)) {
+          if (
+            historyRange === undefined &&
+            completed === undefined &&
+            (transcriptsRemaining === 0 || bytesRemaining === 0)
+          ) {
             return Option.some<AgentSessionRecentThread>({ _tag: "Skipped" });
           }
           const stats = yield* statOption(transcript.filePath);
@@ -2490,6 +2527,21 @@ export const make = Effect.gen(function* () {
               _tag: "AlreadyImported",
               source: completedSource,
             });
+          }
+          // An explicitly selected window can span several batches. Keep advancing the
+          // finite discovery iterator rather than retrying files that cannot be imported.
+          // Duplicate detection and prior imports remain shared across batch boundaries.
+          if (
+            historyRange !== undefined &&
+            (transcriptsRemaining === 0 ||
+              identity.size > bytesRemaining ||
+              (isCompressedTranscript(transcript.filePath) &&
+                decompressionBudget.bytesRemaining === 0))
+          ) {
+            yield* Effect.yieldNow;
+            transcriptsRemaining = MAX_IMPORT_TRANSCRIPTS;
+            bytesRemaining = MAX_IMPORT_BYTES;
+            decompressionBudget.bytesRemaining = MAX_IMPORT_BYTES;
           }
           if (
             transcriptsRemaining === 0 ||
@@ -2600,7 +2652,8 @@ export const make = Effect.gen(function* () {
   const recentThreads: AgentSessionScanner["Service"]["recentThreads"] = (
     workspaceRoot,
     completedSources = [],
-  ) => Stream.unwrap(prepareRecentThreads(workspaceRoot, completedSources));
+    historyRange,
+  ) => Stream.unwrap(prepareRecentThreads(workspaceRoot, completedSources, historyRange));
 
   return AgentSessionScanner.of({ scan, recentThreads });
 });

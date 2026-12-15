@@ -13107,6 +13107,9 @@
   "6ac430698dc9d51d": "Terminando la configuración",
   "a8ee96b0bd7d584c": "Un momento.",
   "b08f0a4eb88f4f02": "Parte del historial no se importó",
+  "ddc4a0193a10313c": "Se encontraron proyectos nuevos en el historial de los agentes",
+  "53aa5de6bc8301e9": "Revisar proyectos",
+  "cd0db73f3366f3d2": "Historial de proyectos actualizado",
   "eb0336dd4179c24c": [
     [
       "count",
@@ -13119,6 +13122,12 @@
   ],
   "b56e9401514cd4dd": "No se pudo terminar la configuración",
   "33d42c9d59f5feb3": "No se pudieron guardar tus ajustes. Vuelve a intentarlo.",
+  "240ce1277dae49b2": "Período del historial",
+  "41489e7d485c3042": "Últimos 30 días",
+  "f450f02df76a4cb0": "Últimos 90 días",
+  "46f0bf07a021151c": "Todo el historial",
+  "361497a1771df882": "Usar esta selección para la sincronización al iniciar",
+  "5ba5f7bc11d463fa": "Sincronizar los proyectos seleccionados al iniciar",
   "271368293f28803c": "Te damos la bienvenida",
   "6736fa884520a914": "Proyectos · cuando tu primer agente esté listo",
   "20ef7845b99603bb": "Importando…",
@@ -13251,6 +13260,10 @@
     ]
   ],
   "e91952ce5869d80c": "ahora",
+  "a40d81ae883093ab": "Período del historial",
+  "d22fe813bd80b1ed": "La sincronización al iniciar está activada para los proyectos seleccionados anteriormente.",
+  "d2142baf4030d02d": "Dejar de sincronizar",
+  "933a62c4e22f89e6": "Se revisará el historial de los agentes al abrir el espacio de trabajo en este navegador. Solo se importarán sesiones de las carpetas seleccionadas. Los proyectos nuevos requieren revisión.",
   "216ab7514aea1d61": "Empezar sin agente",
   "3ea437f214bc0c1d": "Volver",
   "b089e0792d542bed": [
@@ -13304,6 +13317,7 @@
     },
     "…"
   ],
+  "3645bad01a6e1119": "No hay sesiones en este período. Prueba con uno más largo o revisa tus agentes.",
   "987ff891b1715764": [
     "De tu historial de ",
     {

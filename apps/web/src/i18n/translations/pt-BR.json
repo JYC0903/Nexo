@@ -13149,6 +13149,9 @@
   "6ac430698dc9d51d": "Concluindo a configuração",
   "a8ee96b0bd7d584c": "Um momento.",
   "b08f0a4eb88f4f02": "Parte do histórico não foi importada",
+  "ddc4a0193a10313c": "Novos projetos encontrados no histórico dos agentes",
+  "53aa5de6bc8301e9": "Revisar projetos",
+  "cd0db73f3366f3d2": "Histórico de projetos atualizado",
   "eb0336dd4179c24c": [
     [
       "count",
@@ -13161,6 +13164,12 @@
   ],
   "b56e9401514cd4dd": "Não foi possível concluir a configuração",
   "33d42c9d59f5feb3": "Não foi possível salvar suas configurações. Tente novamente.",
+  "240ce1277dae49b2": "Período do histórico",
+  "41489e7d485c3042": "Últimos 30 dias",
+  "f450f02df76a4cb0": "Últimos 90 dias",
+  "46f0bf07a021151c": "Todo o histórico",
+  "361497a1771df882": "Usar esta seleção para a sincronização ao iniciar",
+  "5ba5f7bc11d463fa": "Sincronizar projetos selecionados ao iniciar",
   "271368293f28803c": "Boas-vindas",
   "6736fa884520a914": "Projetos · depois que seu primeiro agente estiver pronto",
   "20ef7845b99603bb": "Importando…",
@@ -13285,6 +13294,10 @@
     ]
   ],
   "e91952ce5869d80c": "agora",
+  "a40d81ae883093ab": "Período do histórico",
+  "d22fe813bd80b1ed": "A sincronização ao iniciar está ativada para os projetos selecionados anteriormente.",
+  "d2142baf4030d02d": "Parar de sincronizar",
+  "933a62c4e22f89e6": "O histórico dos agentes será verificado ao abrir o espaço de trabalho neste navegador. Apenas as sessões das pastas selecionadas serão importadas. Novos projetos precisam de revisão.",
   "216ab7514aea1d61": "Começar sem agente",
   "3ea437f214bc0c1d": "Voltar",
   "b089e0792d542bed": [
@@ -13338,6 +13351,7 @@
     },
     "…"
   ],
+  "3645bad01a6e1119": "Não há sessões neste período. Tente um período mais longo ou verifique seus agentes.",
   "987ff891b1715764": [
     "Do seu histórico do ",
     {

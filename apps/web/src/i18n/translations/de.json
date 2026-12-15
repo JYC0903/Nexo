@@ -13254,6 +13254,9 @@
   "6ac430698dc9d51d": "Einrichtung wird abgeschlossen",
   "a8ee96b0bd7d584c": "Einen Moment.",
   "b08f0a4eb88f4f02": "Ein Teil des Verlaufs wurde nicht importiert",
+  "ddc4a0193a10313c": "Neue Projekte im Agentenverlauf gefunden",
+  "53aa5de6bc8301e9": "Projekte prüfen",
+  "cd0db73f3366f3d2": "Projektverlauf aktualisiert",
   "eb0336dd4179c24c": [
     [
       "count",
@@ -13266,6 +13269,12 @@
   ],
   "b56e9401514cd4dd": "Einrichtung konnte nicht abgeschlossen werden",
   "33d42c9d59f5feb3": "Deine Einstellungen konnten nicht gespeichert werden. Versuche es erneut.",
+  "240ce1277dae49b2": "Zeitraum",
+  "41489e7d485c3042": "Letzte 30 Tage",
+  "f450f02df76a4cb0": "Letzte 90 Tage",
+  "46f0bf07a021151c": "Gesamter Verlauf",
+  "361497a1771df882": "Beim Start stattdessen diese Auswahl synchronisieren",
+  "5ba5f7bc11d463fa": "Ausgewählte Projekte beim Start synchronisieren",
   "271368293f28803c": "Willkommen",
   "6736fa884520a914": "Projekte · nach deinem ersten bereiten Agenten",
   "20ef7845b99603bb": "Wird importiert…",
@@ -13396,6 +13405,10 @@
     ]
   ],
   "e91952ce5869d80c": "jetzt",
+  "a40d81ae883093ab": "Zeitraum",
+  "d22fe813bd80b1ed": "Zuvor ausgewählte Projekte werden beim Start synchronisiert.",
+  "d2142baf4030d02d": "Synchronisierung beenden",
+  "933a62c4e22f89e6": "Beim Öffnen des Arbeitsbereichs in diesem Browser wird der Agentenverlauf durchsucht. Nur Sitzungen aus ausgewählten Ordnern werden importiert. Neue Projekte müssen zuvor bestätigt werden.",
   "216ab7514aea1d61": "Ohne Agenten starten",
   "3ea437f214bc0c1d": "Zurück",
   "b089e0792d542bed": [
@@ -13448,6 +13461,7 @@
     },
     "-Verlauf…"
   ],
+  "3645bad01a6e1119": "Keine Sitzungen in diesem Zeitraum. Wähle einen längeren Zeitraum oder prüfe deine Agenten.",
   "987ff891b1715764": [
     "Aus deinem ",
     {

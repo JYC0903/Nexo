@@ -13,7 +13,12 @@ export function readBrowserClientSettings(): ClientSettings | null {
     return null;
   }
 
-  return getLocalStorageItem(CLIENT_SETTINGS_STORAGE_KEY, ClientSettingsSchema);
+  const settings = getLocalStorageItem(CLIENT_SETTINGS_STORAGE_KEY, ClientSettingsSchema);
+  // Older clients persisted the previous default even if the user never opened Labs.
+  // Once Labs was enabled, their explicit choice takes precedence.
+  return settings && !settings.labsWarningAccepted && !settings.boringSidebarEnabled
+    ? { ...settings, boringSidebarEnabled: true }
+    : settings;
 }
 
 export function writeBrowserClientSettings(settings: ClientSettings): void {

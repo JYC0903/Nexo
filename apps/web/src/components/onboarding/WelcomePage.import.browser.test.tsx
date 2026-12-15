@@ -14,6 +14,7 @@ import {
   type ServerProvider,
 } from "@t3tools/contracts";
 import { AsyncResult, Atom } from "effect/reactivity";
+import { page } from "vite-plus/test/browser";
 import { expect, it, vi } from "vite-plus/test";
 
 import "~/index.css";
@@ -136,12 +137,12 @@ vi.mock(import("../../onboarding/useProjectScans"), async (original) => {
   const { useAtomValue } = await import("@effect/atom-react");
   return {
     ...(await original()),
-    useProjectScans: (ids: readonly EnvironmentId[]) => {
+    useProjectScans: (ids: readonly EnvironmentId[], range?: string) => {
       const candidates = useAtomValue(
         state.candidates as Atom.Atom<AgentSessionProjectCandidate[]>,
       );
       return ids.map((environmentId) => {
-        state.scan({ environmentId });
+        state.scan({ environmentId, range });
         return {
           environmentId,
           data: (state.scanPending ? null : { candidates, truncated: false }) as never,
@@ -193,6 +194,8 @@ vi.mock(import("../../state/use-atom-command"), async (original) => ({
 
 import { welcomeImportSelectionKey } from "../../onboarding/welcomeState";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
+import { checkedThisLaunch, historySyncKey, readHistorySync } from "../../onboarding/historySync";
+import { HistorySyncCoordinator } from "./HistorySyncCoordinator";
 import { WelcomePage } from "./WelcomePage";
 
 const primaryId = EnvironmentId.make("primary");
@@ -330,9 +333,14 @@ async function mountWelcome({ findProjects = true } = {}) {
   return Object.assign(screen, { [Symbol.asyncDispose]: () => owned.disposeAsync() });
 }
 
-// The mocked modules read `state`, so every test starts by replacing all of it.
-// Returns the clock spy so each test can `using` it; the spy would otherwise outlive the test.
+function clearSync() {
+  localStorage.removeItem(historySyncKey(primaryId));
+  checkedThisLaunch.clear();
+}
+
+// Each test owns its mocked state, saved consent and clock spy.
 function setup() {
+  clearSync();
   const now = vi.spyOn(Date, "now").mockReturnValue(NOW);
   state.sessions.clear();
   for (const id of [primaryId]) {
@@ -375,7 +383,10 @@ function setup() {
     command.mockReset().mockResolvedValue(AsyncResult.success(undefined));
   }
   localStorage.removeItem(welcomeImportSelectionKey(primaryId));
-  return now;
+  const stack = new DisposableStack();
+  stack.use(now);
+  stack.defer(clearSync);
+  return stack;
 }
 
 it("reads no agent history until Find my projects is pressed, which can also allow usage stats", async () => {
@@ -389,7 +400,7 @@ it("reads no agent history until Find my projects is pressed, which can also all
   expect(state.scan).not.toHaveBeenCalled();
 
   await click("Find my projects");
-  expect(state.scan).toHaveBeenCalledWith({ environmentId: primaryId });
+  expect(state.scan).toHaveBeenCalledWith({ environmentId: primaryId, range: "30d" });
   expect(state.mutateProviderInstance).toHaveBeenCalledWith({
     environmentId: primaryId,
     input: {
@@ -494,4 +505,80 @@ it("checks an agent again once its install command finishes in the setup termina
   await act(async () => appAtomRegistry.set(runningTerminalIds, []));
   expect(state.refreshProviders).toHaveBeenCalledWith(recheck);
   expect(state.closeTerminal).not.toHaveBeenCalled();
+});
+
+function mountSync() {
+  return render(
+    <RegistryContext.Provider value={appAtomRegistry}>
+      <HistorySyncCoordinator />
+    </RegistryContext.Provider>,
+  );
+}
+
+it("does not scan the workspace on startup without opt-in", async () => {
+  using _now = setup();
+  await using _screen = await mountSync();
+  expect(state.scan).not.toHaveBeenCalled();
+  expect(state.importThreads).not.toHaveBeenCalled();
+});
+
+it("uses the selected range on narrow screens and only syncs approved, unchanged roots next launch", async () => {
+  using _now = setup();
+  const viewport = { width: window.innerWidth, height: window.innerHeight };
+  await using _restore = {
+    [Symbol.asyncDispose]: () => page.viewport(viewport.width, viewport.height),
+  };
+  await page.viewport(390, 844);
+  {
+    await using _screen = await mountWelcome();
+    await click("All history");
+    expect(state.scan).toHaveBeenLastCalledWith({ environmentId: primaryId, range: "all" });
+    expect(button("All history").getBoundingClientRect().right).toBeLessThanOrEqual(
+      window.innerWidth,
+    );
+    const label = [...document.querySelectorAll("label")].find((item) =>
+      item.textContent?.includes("Sync selected projects on startup"),
+    );
+    const toggle = label?.querySelector<HTMLElement>('[role="checkbox"]');
+    if (!toggle) throw new Error("Missing sync option");
+    await act(async () => toggle.click());
+    await click("Import 2 projects and start");
+    await vi.waitFor(() => expect(state.onDone).toHaveBeenCalledOnce());
+    expect(state.importThreads.mock.calls[0]?.[0].input.historyRange).toBe("all");
+  }
+  const sync = readHistorySync(primaryId);
+  expect(sync?.range).toBe("all");
+  expect(sync?.projects.map((p) => p.path)).toEqual(["/projects/first", "/projects/second"]);
+  state.scan.mockClear();
+  state.importThreads.mockClear();
+  state.createProject.mockClear();
+  {
+    await using _screen = await mountSync();
+    expect(state.scan).not.toHaveBeenCalled();
+  }
+  checkedThisLaunch.clear();
+  appAtomRegistry.set(candidatesAtom(), [
+    candidate("/projects/first", {
+      projectId: sync!.projects[0]!.projectId,
+      alreadyImported: true,
+    }),
+    candidate("/projects/moved", {
+      projectId: sync!.projects[1]!.projectId,
+      alreadyImported: true,
+    }),
+    candidate("/projects/second", { projectId: ProjectId.make("replaced"), alreadyImported: true }),
+    candidate("/projects/new", { lastActiveAt: "2027-01-01T00:00:00.000Z" }),
+  ]);
+  await using _screen = await mountSync();
+  await vi.waitFor(() => expect(state.importThreads).toHaveBeenCalledOnce());
+  expect(state.importThreads).toHaveBeenCalledWith({
+    environmentId: primaryId,
+    input: {
+      projectId: sync!.projects[0]!.projectId,
+      expectedWorkspaceRoot: "/projects/first",
+      historyRange: "all",
+      preserveDismissed: true,
+    },
+  });
+  expect(state.createProject).not.toHaveBeenCalled();
 });

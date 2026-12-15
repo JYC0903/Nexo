@@ -1961,6 +1961,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
               </span>
             )}
             {outline ? projectFavicon : null}
+            {variant === "folder" && shows("agents") ? providerIcon : null}
             {draftIndicator}
             {title}
             {outline ? (

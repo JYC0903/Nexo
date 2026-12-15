@@ -232,6 +232,11 @@ interface ShellTrimFacts {
 
 const NEWEST_SETTLED_KEPT = 25;
 
+// AgentSessionImporter derives import:<instance>:<native-id>. Select their cheap index
+// entries first, then check the full shell below. The project sidebar needs these rows even
+// when the Settled shelf is closed. Counts still include them, just like pinned rows.
+const isAgentImportId = (id: string) => id.startsWith("import:");
+
 function shellTrimFacts(rows: ReadonlyArray<ShellTrimRow>): ShellTrimFacts {
   const subagentParentIds = new Set<string>();
   const subagentThreadIds = new Set<string>();
@@ -347,6 +352,10 @@ function omitOlderSettledShellsWith(
   const threads = input.threads.filter(
     (thread) =>
       !isOlderSettledThreadShell(thread, beforeMs) ||
+      (isAgentImportId(thread.id) &&
+        thread.historyOrigin === "v1_import" &&
+        thread.latestRunId === null &&
+        thread.unsettledAt == null) ||
       thread.pinnedAt != null ||
       (thread.snoozedUntil != null && DateTime.toEpochMillis(thread.snoozedUntil) > nowMs) ||
       isLiveSubagentShell(thread) ||
@@ -438,6 +447,7 @@ function selectSubscriberThreads(
       : !options.omitOlderSettled ||
           beforeMs === undefined ||
           !isOlderSettledThreadShell(entry, beforeMs) ||
+          isAgentImportId(entry.id) ||
           entry.pinnedAt != null ||
           entry.snoozedUntil != null ||
           entry.mayBeLive ||

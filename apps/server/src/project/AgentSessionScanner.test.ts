@@ -148,7 +148,7 @@ const layerScannerTest = (input: ScannerTestInput) =>
 const runScan = (input: ScannerTestInput) =>
   Effect.gen(function* () {
     const scanner = yield* AgentSessionScanner.AgentSessionScanner;
-    return yield* scanner.scan;
+    return yield* scanner.scan();
   }).pipe(Effect.provide(layerScannerTest(input)));
 
 const runRecentThreadOutcomes = (input: ScannerTestInput & { readonly workspaceRoot: string }) =>
@@ -1607,7 +1607,7 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
 
         yield* Effect.gen(function* () {
           const scanner = yield* AgentSessionScanner.AgentSessionScanner;
-          const scan = yield* scanner.scan;
+          const scan = yield* scanner.scan();
           expect.soft(scan.candidates.map((candidate) => candidate.threadCount)).toEqual([4]);
           const outcomes = yield* Stream.runCollect(scanner.recentThreads(workspace));
           expect(
@@ -1681,6 +1681,47 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
         });
 
         expect(threads.map((thread) => thread.providerSessionId)).toEqual([sessionId]);
+      }),
+    );
+
+    it.effect("applies the selected window to counts and imports beyond a single batch", () =>
+      Effect.gen(function* () {
+        const path = yield* Path.Path;
+        const nowMs = Date.parse("2026-08-24T12:00:00.000Z");
+        yield* TestClock.setTime(nowMs);
+        const claudeHomePath = yield* makeTempDir("t3code-claude-home-");
+        const codexHomePath = yield* makeTempDir("t3code-codex-home-");
+        const workspace = yield* makeTempDir("t3code-history-window-");
+        for (let age = 1; age <= 102; age += 1) {
+          const sessionId = `00000000-0000-4000-8000-${String(age).padStart(12, "0")}`;
+          yield* writeTranscript({
+            filePath: path.join(claudeHomePath, "projects", "p", `${sessionId}.jsonl`),
+            contents: encodeTranscriptRecord({
+              type: "user",
+              cwd: workspace,
+              sessionId,
+              message: { role: "user", content: `Prompt ${age}` },
+            }),
+            mtimeMs: nowMs - age * 86_400_000,
+          });
+        }
+
+        yield* Effect.gen(function* () {
+          const scanner = yield* AgentSessionScanner.AgentSessionScanner;
+          for (const [range, count] of [
+            ["30d", 30],
+            ["90d", 90],
+            ["all", 102],
+          ] as const) {
+            const scan = yield* scanner.scan(range);
+            expect(scan.candidates.map((candidate) => candidate.threadCount)).toEqual([count]);
+            const results = yield* Stream.runCollect(scanner.recentThreads(workspace, [], range));
+            const messages = Array.from(results).map((outcome) =>
+              outcome._tag === "Importable" ? outcome.thread.messages[0]?.text : outcome._tag,
+            );
+            expect(messages).toEqual(Array.from({ length: count }, (_, i) => `Prompt ${i + 1}`));
+          }
+        }).pipe(Effect.provide(layerScannerTest({ claudeHomePath, codexHomePath })));
       }),
     );
 
@@ -1770,7 +1811,7 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
             instance: { driver: ProviderDriverKind.make("codex"), enabled, config: { homePath } },
           });
         const read = scanner.recentThreads(workspace).pipe(Stream.runCollect);
-        expect((yield* scanner.scan).candidates).toHaveLength(1);
+        expect((yield* scanner.scan()).candidates).toHaveLength(1);
         const before = opens();
 
         yield* update(false, codexHomePath);

@@ -14214,6 +14214,9 @@
   "6ac430698dc9d51d": "Kończenie konfiguracji",
   "a8ee96b0bd7d584c": "Chwileczka.",
   "b08f0a4eb88f4f02": "Część historii nie została zaimportowana",
+  "ddc4a0193a10313c": "Znaleziono nowe projekty w historii agentów",
+  "53aa5de6bc8301e9": "Przejrzyj projekty",
+  "cd0db73f3366f3d2": "Zaktualizowano historię projektów",
   "eb0336dd4179c24c": [
     [
       "count",
@@ -14228,6 +14231,12 @@
   ],
   "b56e9401514cd4dd": "Nie udało się ukończyć konfiguracji",
   "33d42c9d59f5feb3": "Nie udało się zapisać ustawień. Spróbuj ponownie.",
+  "240ce1277dae49b2": "Zakres historii",
+  "41489e7d485c3042": "Ostatnie 30 dni",
+  "f450f02df76a4cb0": "Ostatnie 90 dni",
+  "46f0bf07a021151c": "Cała historia",
+  "361497a1771df882": "Przy uruchamianiu synchronizuj teraz te projekty zamiast poprzednich",
+  "5ba5f7bc11d463fa": "Synchronizuj wybrane projekty przy uruchamianiu",
   "271368293f28803c": "Witamy",
   "6736fa884520a914": "Projekty · gdy pierwszy agent będzie gotowy",
   "20ef7845b99603bb": "Importowanie…",
@@ -14386,6 +14395,10 @@
     ]
   ],
   "e91952ce5869d80c": "teraz",
+  "a40d81ae883093ab": "Zakres historii",
+  "d22fe813bd80b1ed": "Synchronizacja przy uruchamianiu jest włączona dla wcześniej wybranych projektów.",
+  "d2142baf4030d02d": "Zatrzymaj synchronizację",
+  "933a62c4e22f89e6": "Po otwarciu obszaru roboczego w tej przeglądarce zostanie przeszukana historia agentów. Zostaną zaimportowane tylko sesje z wybranych folderów. Nowe projekty wymagają sprawdzenia.",
   "216ab7514aea1d61": "Rozpocznij bez agenta",
   "3ea437f214bc0c1d": "Wstecz",
   "b089e0792d542bed": [
@@ -14439,6 +14452,7 @@
     },
     " w poszukiwaniu projektów w Twojej historii…"
   ],
+  "3645bad01a6e1119": "Brak sesji w tym okresie. Wybierz dłuższy okres lub sprawdź swoich agentów.",
   "987ff891b1715764": [
     "Z Twojej historii ",
     {

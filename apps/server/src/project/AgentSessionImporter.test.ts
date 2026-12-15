@@ -387,7 +387,7 @@ const makeImporter = Effect.fn(function* (
           Layer.succeed(
             AgentSessionScanner.AgentSessionScanner,
             AgentSessionScanner.AgentSessionScanner.of({
-              scan: Effect.die("unused in AgentSessionImporter tests"),
+              scan: () => Effect.die("unused in AgentSessionImporter tests"),
               recentThreads: () => Stream.fromIterable(candidates),
             }),
           ),
@@ -402,6 +402,7 @@ const makeImporter = Effect.fn(function* (
   const importer = Context.get(context, AgentSessionImporter.AgentSessionImporter);
   return {
     run: importer.importRecentAgentThreads({ projectId }),
+    sync: importer.importRecentAgentThreads({ projectId, preserveDismissed: true }),
     importNativeHistory: importer.importNativeHistory,
     published,
   };
@@ -666,6 +667,11 @@ it.effect("re-import brings back a deleted import thread with its continued tran
       { role: "assistant", text: "Continued in the terminal", createdAt: timestamp },
     );
 
+    expect(yield* (yield* makeImporter([continued])).sync).toEqual({
+      importedCount: 0,
+      skippedCount: 0,
+    });
+    expect((yield* projections.getThreadRecords(threadId, [])).thread.deletedAt).not.toBeNull();
     yield* (yield* makeImporter([continued])).run;
     const reimported = yield* projections.getThreadRecords(threadId, ["messages"]);
     expect({

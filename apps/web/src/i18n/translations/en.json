@@ -12899,6 +12899,9 @@
   "6ac430698dc9d51d": "Finishing setup",
   "a8ee96b0bd7d584c": "One moment.",
   "b08f0a4eb88f4f02": "Some history was not imported",
+  "ddc4a0193a10313c": "New projects found in agent history",
+  "53aa5de6bc8301e9": "Review projects",
+  "cd0db73f3366f3d2": "Project history updated",
   "eb0336dd4179c24c": [
     [
       "count",
@@ -12911,6 +12914,12 @@
   ],
   "b56e9401514cd4dd": "Could not finish setup",
   "33d42c9d59f5feb3": "Your settings could not be saved. Try again.",
+  "240ce1277dae49b2": "History range",
+  "41489e7d485c3042": "Last 30 days",
+  "f450f02df76a4cb0": "Last 90 days",
+  "46f0bf07a021151c": "All history",
+  "361497a1771df882": "Replace startup sync with this selection",
+  "5ba5f7bc11d463fa": "Sync selected projects on startup",
   "271368293f28803c": "Welcome",
   "6736fa884520a914": "Projects · after your first agent is ready",
   "20ef7845b99603bb": "Importing…",
@@ -13035,6 +13044,10 @@
     ]
   ],
   "e91952ce5869d80c": "now",
+  "a40d81ae883093ab": "History range",
+  "d22fe813bd80b1ed": "Startup sync is on for previously selected projects.",
+  "d2142baf4030d02d": "Stop syncing",
+  "933a62c4e22f89e6": "Scan agent history when this browser opens the workspace. Only import from selected folders. New projects require review.",
   "216ab7514aea1d61": "Start without an agent",
   "3ea437f214bc0c1d": "Back",
   "b089e0792d542bed": [
@@ -13088,6 +13101,7 @@
     },
     " history…"
   ],
+  "3645bad01a6e1119": "No sessions in this range. Try a longer range or check your agents.",
   "987ff891b1715764": [
     "From your ",
     {

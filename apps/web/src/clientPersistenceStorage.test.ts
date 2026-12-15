@@ -37,6 +37,24 @@ afterEach(() => {
 });
 
 describe("clientPersistenceStorage", () => {
+  it("migrates the old sidebar default but preserves an explicit choice after reload", async () => {
+    const browser = getTestWindow();
+    browser.localStorage.setItem(
+      "t3code:client-settings:v1",
+      JSON.stringify({ boringSidebarEnabled: false }),
+    );
+    const { readBrowserClientSettings, writeBrowserClientSettings } =
+      await import("./clientPersistenceStorage");
+    const initial = readBrowserClientSettings()!;
+    expect(initial.boringSidebarEnabled).toBe(true);
+    writeBrowserClientSettings({
+      ...initial,
+      labsWarningAccepted: true,
+      boringSidebarEnabled: false,
+    });
+    expect(readBrowserClientSettings()?.boringSidebarEnabled).toBe(false);
+  });
+
   it.each(['{"wordWrap":"invalid"}'])(
     "does not treat invalid saved settings as absent: %s",
     async (value) => {

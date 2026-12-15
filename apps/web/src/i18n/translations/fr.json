@@ -13187,6 +13187,9 @@
   "6ac430698dc9d51d": "Finalisation de la configuration",
   "a8ee96b0bd7d584c": "Un instant.",
   "b08f0a4eb88f4f02": "Une partie de l’historique n’a pas été importée",
+  "ddc4a0193a10313c": "Nouveaux projets trouvés dans l’historique des agents",
+  "53aa5de6bc8301e9": "Examiner les projets",
+  "cd0db73f3366f3d2": "Historique des projets mis à jour",
   "eb0336dd4179c24c": [
     [
       "count",
@@ -13199,6 +13202,12 @@
   ],
   "b56e9401514cd4dd": "Impossible de terminer la configuration",
   "33d42c9d59f5feb3": "Impossible d’enregistrer vos paramètres. Réessayez.",
+  "240ce1277dae49b2": "Période de l’historique",
+  "41489e7d485c3042": "30 derniers jours",
+  "f450f02df76a4cb0": "90 derniers jours",
+  "46f0bf07a021151c": "Tout l’historique",
+  "361497a1771df882": "Utiliser cette sélection pour la synchronisation au démarrage",
+  "5ba5f7bc11d463fa": "Synchroniser les projets sélectionnés au démarrage",
   "271368293f28803c": "Bienvenue",
   "6736fa884520a914": "Projets · après votre premier agent prêt",
   "20ef7845b99603bb": "Import…",
@@ -13323,6 +13332,10 @@
     ]
   ],
   "e91952ce5869d80c": "maintenant",
+  "a40d81ae883093ab": "Période de l’historique",
+  "d22fe813bd80b1ed": "La synchronisation au démarrage est activée pour les projets sélectionnés précédemment.",
+  "d2142baf4030d02d": "Arrêter la synchronisation",
+  "933a62c4e22f89e6": "L’historique des agents est analysé à l’ouverture de l’espace de travail dans ce navigateur. Seules les sessions des dossiers sélectionnés sont importées. Les nouveaux projets doivent être vérifiés.",
   "216ab7514aea1d61": "Commencer sans agent",
   "3ea437f214bc0c1d": "Retour",
   "b089e0792d542bed": [
@@ -13376,6 +13389,7 @@
     },
     "…"
   ],
+  "3645bad01a6e1119": "Aucune session sur cette période. Choisissez une période plus longue ou vérifiez vos agents.",
   "987ff891b1715764": [
     "Depuis votre historique ",
     {

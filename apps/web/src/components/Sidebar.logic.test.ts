@@ -32,6 +32,7 @@ import {
   type SidebarSection,
   resolveSidebarDropVerb,
   groupSidebarThreadsByProject,
+  splitImportedProjectHistory,
   threadGroupDestinations,
   withoutRemovedCheckout,
 } from "./Sidebar.logic";
@@ -1015,6 +1016,27 @@ describe("resolveSidebarRouteReveal", () => {
 });
 
 describe("groupSidebarThreadsByProject", () => {
+  it("shows untouched imports in project folders without duplicating or reactivating them", () => {
+    const settled = makeThreadFixture({ settledOverride: "settled" });
+    const imported = {
+      ...settled,
+      id: ThreadId.make("import:codex:history"),
+      source: { ...settled.source, historyOrigin: "v1_import" as const },
+    };
+    const resumed = { ...imported, latestRun: makeLatestRun() };
+    const manual = { ...imported, unsettledAt: "2026-01-04T00:00:00.000Z" };
+    const threads = [imported, resumed, manual, settled];
+    expect(splitImportedProjectHistory(threads, true)).toEqual({
+      history: [imported],
+      remaining: [resumed, manual, settled],
+    });
+    expect(splitImportedProjectHistory(threads, false)).toEqual({
+      history: [],
+      remaining: threads,
+    });
+    expect(imported.settledOverride).toBe("settled");
+  });
+
   it("puts each thread in its project's folder and drops empty projects unless kept", () => {
     const remoteEnvironmentId = EnvironmentId.make("environment-remote");
     const t3code = ProjectId.make("t3code");

@@ -20,7 +20,12 @@ export const AgentSessionImportSource = Schema.Struct({
 });
 export type AgentSessionImportSource = typeof AgentSessionImportSource.Type;
 
-export const AgentSessionScanInput = Schema.Struct({});
+export const AgentSessionHistoryRange = Schema.Literals(["30d", "90d", "all"]);
+export type AgentSessionHistoryRange = typeof AgentSessionHistoryRange.Type;
+
+export const AgentSessionScanInput = Schema.Struct({
+  historyRange: Schema.optional(AgentSessionHistoryRange),
+});
 export type AgentSessionScanInput = typeof AgentSessionScanInput.Type;
 
 export const AgentSessionProjectGit = Schema.Struct({
@@ -51,6 +56,8 @@ export type AgentSessionScanResult = typeof AgentSessionScanResult.Type;
 export const AgentSessionImportInput = Schema.Struct({
   projectId: ProjectId,
   expectedWorkspaceRoot: Schema.optional(TrimmedNonEmptyString),
+  preserveDismissed: Schema.optional(Schema.Boolean),
+  historyRange: Schema.optional(AgentSessionHistoryRange),
 });
 export type AgentSessionImportInput = typeof AgentSessionImportInput.Type;
 

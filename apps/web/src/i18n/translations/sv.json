@@ -13050,6 +13050,9 @@
   "6ac430698dc9d51d": "Slutför konfigurationen",
   "a8ee96b0bd7d584c": "Ett ögonblick.",
   "b08f0a4eb88f4f02": "En del historik importerades inte",
+  "ddc4a0193a10313c": "Nya projekt hittades i agenthistoriken",
+  "53aa5de6bc8301e9": "Granska projekt",
+  "cd0db73f3366f3d2": "Projekthistoriken har uppdaterats",
   "eb0336dd4179c24c": [
     [
       "count",
@@ -13062,6 +13065,12 @@
   ],
   "b56e9401514cd4dd": "Kunde inte slutföra konfigurationen",
   "33d42c9d59f5feb3": "Dina inställningar kunde inte sparas. Försök igen.",
+  "240ce1277dae49b2": "Tidsintervall",
+  "41489e7d485c3042": "Senaste 30 dagarna",
+  "f450f02df76a4cb0": "Senaste 90 dagarna",
+  "46f0bf07a021151c": "All historik",
+  "361497a1771df882": "Synkronisera det här urvalet i stället vid start",
+  "5ba5f7bc11d463fa": "Synkronisera valda projekt vid start",
   "271368293f28803c": "Välkommen",
   "6736fa884520a914": "Projekt · när din första agent är redo",
   "20ef7845b99603bb": "Importerar…",
@@ -13186,6 +13195,10 @@
     ]
   ],
   "e91952ce5869d80c": "nu",
+  "a40d81ae883093ab": "Tidsintervall",
+  "d22fe813bd80b1ed": "Synkronisering vid start är aktiverad för tidigare valda projekt.",
+  "d2142baf4030d02d": "Sluta synkronisera",
+  "933a62c4e22f89e6": "Agenthistoriken söks igenom när du öppnar arbetsytan i den här webbläsaren. Endast sessioner från valda mappar importeras. Nya projekt behöver granskas.",
   "216ab7514aea1d61": "Starta utan agent",
   "3ea437f214bc0c1d": "Tillbaka",
   "b089e0792d542bed": [
@@ -13239,6 +13252,7 @@
     },
     "-historik…"
   ],
+  "3645bad01a6e1119": "Inga sessioner under den här perioden. Välj en längre period eller kontrollera dina agenter.",
   "987ff891b1715764": [
     "Från din ",
     {

@@ -1200,6 +1200,30 @@ export function sidebarFolderExpansionKeys(group: {
   ];
 }
 
+/** Old imports were settled at creation. Keep their original state for undo and search. */
+export function splitImportedProjectHistory(
+  settled: readonly SidebarThreadSummary[],
+  grouped: boolean,
+) {
+  const history: SidebarThreadSummary[] = [];
+  if (!grouped) return { history, remaining: settled };
+  const remaining: SidebarThreadSummary[] = [];
+  for (const thread of settled) {
+    if (
+      thread.id.startsWith("import:") &&
+      thread.source.historyOrigin === "v1_import" &&
+      thread.latestRun === null &&
+      thread.unsettledAt == null &&
+      !thread.group
+    ) {
+      history.push(thread);
+    } else {
+      remaining.push(thread);
+    }
+  }
+  return { history, remaining };
+}
+
 /**
  * Boring sidebar folders. Folders follow `groups` order and threads keep their
  * input order. A project with no threads gets a folder only when `keepEmpty` says so.
