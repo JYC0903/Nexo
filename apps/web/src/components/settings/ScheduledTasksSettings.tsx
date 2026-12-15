@@ -1,3 +1,4 @@
+import { showReviewTools } from "../../reviewTools";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { managedCapabilityDenial } from "@t3tools/client-runtime/contract-labels";
 import { useAtomValue } from "@effect/atom-react";
@@ -233,6 +234,7 @@ const EMPTY_DRAFT: DraftState = {
 /** Starting points offered while an environment has no tasks; each opens the editor prefilled. */
 const TASK_TEMPLATES = [
   {
+    reviewOnly: true,
     icon: PackageIcon,
     badge: msg("Daily at 02:00"),
     title: msg("Nightly dependency check"),
@@ -240,6 +242,7 @@ const TASK_TEMPLATES = [
     draft: { timeOfDay: "02:00", weekdays: new Set([0, 1, 2, 3, 4, 5, 6]) },
   },
   {
+    reviewOnly: true,
     icon: InboxIcon,
     badge: msg("Weekdays at 09:30"),
     title: msg("Triage new issues"),
@@ -254,6 +257,7 @@ const TASK_TEMPLATES = [
     draft: { scheduleMode: "interval", intervalMinutes: "360" },
   },
 ] as const satisfies readonly {
+  reviewOnly?: boolean;
   icon: typeof PackageIcon;
   badge: string;
   title: string;
@@ -836,30 +840,32 @@ function ScheduledTaskTemplates({
   const messages = useMessages();
   return (
     <PageEmptyTiles title={gt`Start from an example`} wide>
-      {TASK_TEMPLATES.map((template) => (
-        <PageEmptyTile
-          key={template.title}
-          icon={<template.icon />}
-          title={messages(template.title)}
-          description={messages(template.description)}
-          aside={<Badge variant="secondary">{messages(template.badge)}</Badge>}
-        >
-          <Button
-            size="xs"
-            variant="ghost"
-            onClick={() =>
-              onUseTemplate({
-                ...template.draft,
-                title: messages(template.title),
-                prompt: template.description,
-              })
-            }
+      {TASK_TEMPLATES.filter((template) => showReviewTools || !("reviewOnly" in template)).map(
+        (template) => (
+          <PageEmptyTile
+            key={template.title}
+            icon={<template.icon />}
+            title={messages(template.title)}
+            description={messages(template.description)}
+            aside={<Badge variant="secondary">{messages(template.badge)}</Badge>}
           >
-            <T>Use template</T>
-            <ArrowRightIcon />
-          </Button>
-        </PageEmptyTile>
-      ))}
+            <Button
+              size="xs"
+              variant="ghost"
+              onClick={() =>
+                onUseTemplate({
+                  ...template.draft,
+                  title: messages(template.title),
+                  prompt: template.description,
+                })
+              }
+            >
+              <T>Use template</T>
+              <ArrowRightIcon />
+            </Button>
+          </PageEmptyTile>
+        ),
+      )}
     </PageEmptyTiles>
   );
 }

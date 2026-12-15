@@ -50,6 +50,7 @@ import {
   useSettingsSearchTargetId,
 } from "./settingsLayout";
 import { useSearchableSetting, sourceControlHostSettingsSearchId } from "./settingsSearch";
+import { showReviewTools } from "../../reviewTools";
 import { PullRequestGlyph } from "~/components/pullRequest/pullRequestIcons";
 import { sourceControlInstallHintText } from "@t3tools/client-runtime/contract-labels";
 import { isSourceControlProviderOffered } from "@t3tools/client-runtime/operations/projects";
@@ -432,7 +433,7 @@ function EmptySourceControlDiscovery({
     <SettingsSection id={searchableSetting("source-control").id} title={gt`Server environment`}>
       <Empty>
         <EmptyMedia variant="icon">
-          <PullRequestGlyph.pullRequest />
+          {showReviewTools ? <PullRequestGlyph.pullRequest /> : <GitIcon />}
         </EmptyMedia>
         <EmptyHeader>
           <EmptyTitle>
@@ -670,7 +671,7 @@ export function SourceControlSettingsPanel() {
           onScan={handleScan}
         />
       )}
-      {environmentId === null ? null : (
+      {!showReviewTools || environmentId === null ? null : (
         <IssueTrackerSettings key={environmentId} environmentId={environmentId} />
       )}
 

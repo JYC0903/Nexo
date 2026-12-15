@@ -16,7 +16,7 @@ import {
 } from "./threadDetailsItems";
 
 /** Menu body that shows and hides thread details items. The card's context menu and Settings share it. */
-export function ThreadDetailsItemsMenuItems() {
+export function ThreadDetailsItemsMenuItems({ branchOnly = false }: { branchOnly?: boolean }) {
   const visibility = useClientSettings(resolveThreadDetailsVisibility);
   const order = useClientSettings(resolveThreadDetailsOrder);
   const m = useMessages();
@@ -36,7 +36,11 @@ export function ThreadDetailsItemsMenuItems() {
               })
             }
           >
-            {m(item.label)}
+            {branchOnly && item.id === "branch" ? (
+              <T context="git branch">Branch</T>
+            ) : (
+              m(item.label)
+            )}
           </MenuCheckboxItem>
         ))}
       </MenuGroup>

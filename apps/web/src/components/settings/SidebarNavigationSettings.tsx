@@ -1,12 +1,13 @@
-import {
-  NAVIGATION_ENTRY_LABELS,
-  OPTIONAL_NAVIGATION_ENTRIES,
-} from "@t3tools/client-runtime/navigation-entries";
+import { NAVIGATION_ENTRY_LABELS } from "@t3tools/client-runtime/navigation-entries";
 import { T, useGT, useMessages, Var } from "gt-react";
 import { ChartNoAxesColumnIcon, ChevronDownIcon } from "lucide-react";
-import { useHiddenNavigationEntries } from "../../hooks/useHiddenNavigationEntries";
+import {
+  availableNavigationEntries,
+  useHiddenNavigationEntries,
+} from "../../hooks/useHiddenNavigationEntries";
 import { IssueGlyph } from "../issue/issuePresentation";
 import { PullRequestGlyph } from "../pullRequest/pullRequestIcons";
+import { Switch } from "../ui/switch";
 import { Button } from "../ui/button";
 import { Menu, MenuCheckboxItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { SettingResetButton, SettingsRow } from "./settingsLayout";
@@ -23,9 +24,7 @@ export function SidebarNavigationSettings() {
   const m = useMessages();
   const setting = useSearchableSetting();
   const [hidden, setHidden] = useHiddenNavigationEntries();
-  const visibleCount = OPTIONAL_NAVIGATION_ENTRIES.filter(
-    (entry) => !hidden.includes(entry),
-  ).length;
+  const visibleCount = availableNavigationEntries.filter((entry) => !hidden.includes(entry)).length;
   return (
     <SettingsRow
       {...setting("navigation-entries")}
@@ -45,46 +44,56 @@ export function SidebarNavigationSettings() {
         ) : null
       }
       control={
-        <Menu>
-          <MenuTrigger
-            render={
-              <Button
-                variant="outline"
-                size="sm"
-                className="w-full justify-between sm:w-44"
-                aria-label={gt`Navigation entries: ${{ enabled: visibleCount }} of ${{ total: OPTIONAL_NAVIGATION_ENTRIES.length }} on`}
-              />
-            }
-          >
-            <T>
-              <Var>{visibleCount}</Var> of <Var>{OPTIONAL_NAVIGATION_ENTRIES.length}</Var> on
-            </T>
-            <ChevronDownIcon aria-hidden />
-          </MenuTrigger>
-          <MenuPopup align="end">
-            {OPTIONAL_NAVIGATION_ENTRIES.map((entry) => {
-              const Icon = NAVIGATION_ENTRY_ICONS[entry];
-              const label = m(NAVIGATION_ENTRY_LABELS[entry]);
-              return (
-                <MenuCheckboxItem
-                  key={entry}
-                  indicatorPlacement="end"
-                  checked={!hidden.includes(entry)}
-                  onCheckedChange={(checked) =>
-                    setHidden((current) =>
-                      checked ? current.filter((value) => value !== entry) : [...current, entry],
-                    )
-                  }
-                >
-                  <span className="flex items-center gap-2">
-                    <Icon aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
-                    <span>{label}</span>
-                  </span>
-                </MenuCheckboxItem>
-              );
-            })}
-          </MenuPopup>
-        </Menu>
+        availableNavigationEntries.length === 1 && availableNavigationEntries[0] === "usage" ? (
+          <label className="flex items-center gap-2 text-sm">
+            {m(NAVIGATION_ENTRY_LABELS.usage)}
+            <Switch
+              checked={!hidden.includes("usage")}
+              onCheckedChange={(checked) => setHidden(checked ? [] : ["usage"])}
+            />
+          </label>
+        ) : (
+          <Menu>
+            <MenuTrigger
+              render={
+                <Button
+                  variant="outline"
+                  size="sm"
+                  className="w-full justify-between sm:w-44"
+                  aria-label={gt`Navigation entries: ${{ enabled: visibleCount }} of ${{ total: availableNavigationEntries.length }} on`}
+                />
+              }
+            >
+              <T>
+                <Var>{visibleCount}</Var> of <Var>{availableNavigationEntries.length}</Var> on
+              </T>
+              <ChevronDownIcon aria-hidden />
+            </MenuTrigger>
+            <MenuPopup align="end">
+              {availableNavigationEntries.map((entry) => {
+                const Icon = NAVIGATION_ENTRY_ICONS[entry];
+                const label = m(NAVIGATION_ENTRY_LABELS[entry]);
+                return (
+                  <MenuCheckboxItem
+                    key={entry}
+                    indicatorPlacement="end"
+                    checked={!hidden.includes(entry)}
+                    onCheckedChange={(checked) =>
+                      setHidden((current) =>
+                        checked ? current.filter((value) => value !== entry) : [...current, entry],
+                      )
+                    }
+                  >
+                    <span className="flex items-center gap-2">
+                      <Icon aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
+                      <span>{label}</span>
+                    </span>
+                  </MenuCheckboxItem>
+                );
+              })}
+            </MenuPopup>
+          </Menu>
+        )
       }
     />
   );

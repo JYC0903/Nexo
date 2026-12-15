@@ -1,9 +1,11 @@
+import { DEFAULT_UNIFIED_SETTINGS } from "@t3tools/contracts/settings";
 import { describe, expect, it } from "vite-plus/test";
 import {
   autoSettleDaysField,
   type AutoSettleDaysField,
   commitAutoSettleDaysField,
   editAutoSettleDaysField,
+  getChangedBrowserSettingLabels,
   syncAutoSettleDaysField,
 } from "./SettingsPanels.logic";
 
@@ -28,4 +30,13 @@ describe("auto-settle days field", () => {
     expect(committed.submit).toBeNull();
     expect(committed.field.draft).toBe("14");
   });
+});
+
+it("omits hidden pull request preferences from the restore summary", () => {
+  const settings = {
+    ...DEFAULT_UNIFIED_SETTINGS,
+    pullRequestLinksOpenInApp: !DEFAULT_UNIFIED_SETTINGS.pullRequestLinksOpenInApp,
+    browserAutoShowFloatingPreview: !DEFAULT_UNIFIED_SETTINGS.browserAutoShowFloatingPreview,
+  };
+  expect(getChangedBrowserSettingLabels(settings)).toEqual(["Floating preview"]);
 });

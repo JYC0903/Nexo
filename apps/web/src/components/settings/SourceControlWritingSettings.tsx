@@ -1,3 +1,4 @@
+import { showReviewTools } from "../../reviewTools";
 import { useNavigate } from "@tanstack/react-router";
 import { useRef, useState } from "react";
 import {
@@ -211,18 +212,25 @@ export function SourceControlWritingSettingsSection() {
   );
 
   return (
-    <SettingsSection id="source-control-text-generation" title={gt`Commits & pull requests`}>
+    <SettingsSection
+      id="source-control-text-generation"
+      title={showReviewTools ? gt`Commits & pull requests` : gt`Commits`}
+    >
       <SettingsRow
         serverScoped
         settingKeys={["sourceControlWritingStyle"]}
         settingField={["mode", "customInstructions"]}
         mixed={writingStyleMixed}
         {...setting("source-control-writing-style")}
-        description={messages(MODE_OPTIONS[style.mode].description)}
+        description={showReviewTools ? messages(MODE_OPTIONS[style.mode].description) : undefined}
         resetAction={
           isSourceControlWritingStyleDirty ? (
             <SettingResetButton
-              ariaLabel={gt`Reset commit and pull request writing to default`}
+              ariaLabel={
+                showReviewTools
+                  ? gt`Reset commit and pull request writing to default`
+                  : gt`Reset to default`
+              }
               onClick={() =>
                 updateSettings({
                   sourceControlWritingStyle: {
@@ -250,7 +258,9 @@ export function SourceControlWritingSettingsSection() {
             <SelectTrigger
               size="sm"
               className="w-full sm:w-56"
-              aria-label={gt`Commit and pull request writing`}
+              aria-label={
+                showReviewTools ? gt`Commit and pull request writing` : gt`Commit message style`
+              }
             >
               <SelectValue>
                 {(value: SourceControlWritingStyleMode | null) =>
@@ -277,7 +287,11 @@ export function SourceControlWritingSettingsSection() {
                   value={allInstructions ?? ""}
                   onChange={(event) => setAllInstructions(event.target.value)}
                   rows={4}
-                  aria-label={gt`Custom commit and pull request instructions for all selected environments`}
+                  aria-label={
+                    showReviewTools
+                      ? gt`Custom commit and pull request instructions for all selected environments`
+                      : gt`Custom instructions`
+                  }
                   placeholder={gt`Write the instructions each selected environment should use.`}
                 />
                 <Button
@@ -325,30 +339,42 @@ export function SourceControlWritingSettingsSection() {
                 }
               }}
               rows={4}
-              placeholder={gt`Keep commit subjects under 60 characters. Keep pull request descriptions short and plain.`}
-              aria-label={gt`Custom commit and pull request instructions`}
+              placeholder={
+                showReviewTools
+                  ? gt`Keep commit subjects under 60 characters. Keep pull request descriptions short and plain.`
+                  : undefined
+              }
+              aria-label={
+                showReviewTools
+                  ? gt`Custom commit and pull request instructions`
+                  : gt`Custom instructions`
+              }
             />
           </div>
         ) : null}
       </SettingsRow>
 
-      <SettingsRow
-        serverScoped
-        settingKeys={["reviewGuidesEnabled"]}
-        mixed={mixedReviewGuidesEnabled}
-        {...setting("review-guides")}
-        description={gt`Add a Guide tab to pull requests. An agent explains the changes and points out decisions that need review.`}
-        control={
-          <Switch
-            mixed={mixedReviewGuidesEnabled}
-            checked={mixedReviewGuidesEnabled ? false : settings.reviewGuidesEnabled}
-            onCheckedChange={(checked) => updateSettings({ reviewGuidesEnabled: Boolean(checked) })}
-            aria-label={gt`Review guides`}
-          />
-        }
-      />
+      {showReviewTools ? (
+        <SettingsRow
+          serverScoped
+          settingKeys={["reviewGuidesEnabled"]}
+          mixed={mixedReviewGuidesEnabled}
+          {...setting("review-guides")}
+          description={gt`Add a Guide tab to pull requests. An agent explains the changes and points out decisions that need review.`}
+          control={
+            <Switch
+              mixed={mixedReviewGuidesEnabled}
+              checked={mixedReviewGuidesEnabled ? false : settings.reviewGuidesEnabled}
+              onCheckedChange={(checked) =>
+                updateSettings({ reviewGuidesEnabled: Boolean(checked) })
+              }
+              aria-label={gt`Review guides`}
+            />
+          }
+        />
+      ) : null}
 
-      {settings.reviewGuidesEnabled || mixedReviewGuidesEnabled ? (
+      {showReviewTools && (settings.reviewGuidesEnabled || mixedReviewGuidesEnabled) ? (
         <>
           <SettingsRow
             serverScoped
@@ -509,53 +535,59 @@ export function SourceControlWritingSettingsSection() {
       ) : null}
       <AdvancedSettings
         targetIds={[
-          setting("follow-change-request-templates").id,
+          ...(showReviewTools ? [setting("follow-change-request-templates").id] : []),
           setting("source-control-writer-model").id,
         ]}
       >
-        <SettingsRow
-          serverScoped
-          settingKeys={["sourceControlWritingStyle"]}
-          settingField="followChangeRequestTemplates"
-          mixed={templatesMixed}
-          {...setting("follow-change-request-templates")}
-          description={gt`Use the repository's pull request template when it has one.`}
-          resetAction={
-            templatesMixed ||
-            style.followChangeRequestTemplates !== defaults.followChangeRequestTemplates ? (
-              <SettingResetButton
-                ariaLabel={gt`Reset pull request templates to default`}
-                onClick={() =>
+        {showReviewTools ? (
+          <SettingsRow
+            serverScoped
+            settingKeys={["sourceControlWritingStyle"]}
+            settingField="followChangeRequestTemplates"
+            mixed={templatesMixed}
+            {...setting("follow-change-request-templates")}
+            description={gt`Use the repository's pull request template when it has one.`}
+            resetAction={
+              templatesMixed ||
+              style.followChangeRequestTemplates !== defaults.followChangeRequestTemplates ? (
+                <SettingResetButton
+                  ariaLabel={gt`Reset pull request templates to default`}
+                  onClick={() =>
+                    updateSettings({
+                      sourceControlWritingStyle: {
+                        followChangeRequestTemplates: defaults.followChangeRequestTemplates,
+                      },
+                    })
+                  }
+                />
+              ) : null
+            }
+            control={
+              <Switch
+                mixed={templatesMixed}
+                checked={templatesMixed ? false : style.followChangeRequestTemplates}
+                onCheckedChange={(checked) =>
                   updateSettings({
                     sourceControlWritingStyle: {
-                      followChangeRequestTemplates: defaults.followChangeRequestTemplates,
+                      followChangeRequestTemplates: Boolean(checked),
                     },
                   })
                 }
+                aria-label={gt`Follow pull request templates`}
               />
-            ) : null
-          }
-          control={
-            <Switch
-              mixed={templatesMixed}
-              checked={templatesMixed ? false : style.followChangeRequestTemplates}
-              onCheckedChange={(checked) =>
-                updateSettings({
-                  sourceControlWritingStyle: {
-                    followChangeRequestTemplates: Boolean(checked),
-                  },
-                })
-              }
-              aria-label={gt`Follow pull request templates`}
-            />
-          }
-        />
+            }
+          />
+        ) : null}
 
         <SettingsRow
           serverScoped
           settingKeys={["sourceControlWriterModelSelection"]}
           {...setting("source-control-writer-model")}
-          description={gt`Model for commit messages, pull request text, and branch or bookmark names. When disabled, use the text generation model configured for this environment.`}
+          description={
+            showReviewTools
+              ? gt`Model for commit messages, pull request text, and branch or bookmark names. When disabled, use the text generation model configured for this environment.`
+              : undefined
+          }
           control={
             !hasServerTargets ? (
               <span className="text-sm text-muted-foreground">

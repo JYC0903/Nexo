@@ -34,6 +34,7 @@ import * as Cause from "effect/Cause";
 
 import { isPinnedSectionBoundary } from "../../hooks/useEnvironmentPin";
 import { isLocalEnvironmentDisabled } from "../../localEnvironment";
+import { showReviewTools } from "../../reviewTools";
 import {
   applyWslEnableSelection,
   connectDeviceName,
@@ -1986,7 +1987,9 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
           ))
         : null}
       <LoadBalancingSettings environments={loadBalancingEnvironments} />
-      <PullRequestRoutingSettings environments={loadBalancingEnvironments} />
+      {showReviewTools ? (
+        <PullRequestRoutingSettings environments={loadBalancingEnvironments} />
+      ) : null}
     </SettingsPageContainer>
   );
 }

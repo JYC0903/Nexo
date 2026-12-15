@@ -12,6 +12,7 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import { formatBytes } from "../../lib/formatBytes";
+import { showReviewTools } from "../../reviewTools";
 import { environmentAtomList, environmentIdsKey } from "../../state/environmentAtomList";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -757,20 +758,22 @@ export function WorktreeCleanupSection() {
                 />
               }
             />
-            <SettingsRow
-              title={gt`Delete merged worktrees`}
-              status={ruleStatus("worktreeOnMerge")}
-              managedPaths={lockablePath("worktreeOnMerge")}
-              description={gt`Remove worktrees whose pull request is merged and whose commits are included in the default branch.`}
-              serverScoped={!isProjectScope}
-              control={
-                <Switch
-                  aria-label={gt`Delete merged worktrees`}
-                  checked={settings.worktreeOnMerge}
-                  onCheckedChange={(worktreeOnMerge) => updateWorktree({ worktreeOnMerge })}
-                />
-              }
-            />
+            {showReviewTools ? (
+              <SettingsRow
+                title={gt`Delete merged worktrees`}
+                status={ruleStatus("worktreeOnMerge")}
+                managedPaths={lockablePath("worktreeOnMerge")}
+                description={gt`Remove worktrees whose pull request is merged and whose commits are included in the default branch.`}
+                serverScoped={!isProjectScope}
+                control={
+                  <Switch
+                    aria-label={gt`Delete merged worktrees`}
+                    checked={settings.worktreeOnMerge}
+                    onCheckedChange={(worktreeOnMerge) => updateWorktree({ worktreeOnMerge })}
+                  />
+                }
+              />
+            ) : null}
             <SettingsRow
               title={gt`Delete inactive worktrees`}
               status={ruleStatus("worktreeAfterDays")}

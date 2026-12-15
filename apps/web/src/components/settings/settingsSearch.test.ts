@@ -102,6 +102,33 @@ describe("searchSettings", () => {
     }
   });
 
+  it("keeps Git and diff settings without exposing review tools or their search anchors", () => {
+    for (const query of [
+      "pull request",
+      "issues",
+      "issue trackers",
+      "review guide",
+      "pullRequest.copyNumber",
+      "delete merged worktrees",
+    ]) {
+      expect(
+        searchSettings(query).map((item) => item.id),
+        query,
+      ).toEqual([]);
+    }
+    for (const id of [
+      "pull-request-routing",
+      "pull-request-merge-method",
+      "issue-trackers",
+      "follow-change-request-templates",
+      "keep-threads-with-pull-requests",
+    ]) {
+      expect(getSettingsSearchTargetScope(id), id).toBeNull();
+    }
+    expect(searchSettings("diff layout")[0]?.id).toBe("diff-layout");
+    expect(searchSettings("commit message style")[0]?.id).toBe("source-control-writing-style");
+  });
+
   it("finds settings by the section heading they sit under", () => {
     const ids = (query: string) => searchSettings(query).map((item) => item.id);
     expect(ids("creation")).toEqual(
@@ -198,8 +225,8 @@ describe("searchSettings", () => {
     expect(blockedInAllScope).toEqual(["worktree-fast-checkout"]);
   });
 
-  it("opens commit and pull request writing targets from project and checkout scopes", () => {
-    for (const id of ["source-control-writing-style", "follow-change-request-templates"]) {
+  it("opens commit writing targets from project and checkout scopes", () => {
+    for (const id of ["source-control-writing-style", "source-control-writer-model"]) {
       const scope = getSettingsSearchTargetScope(id)!.scope;
       expect(isSettingsSearchScopeAvailable(scope, "project")).toBe(true);
       expect(isSettingsSearchScopeAvailable(scope, "checkout")).toBe(true);

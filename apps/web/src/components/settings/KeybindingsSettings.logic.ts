@@ -27,6 +27,7 @@ import {
 } from "../../keybindings";
 import { getKeyboardLayoutMap } from "../../keyboardLayout";
 import { isMacPlatform } from "../../lib/utils";
+import { showReviewTools } from "../../reviewTools";
 import { METRIC_OPTIONS, WINDOW_OPTIONS } from "../usage/usageShortcuts";
 
 // Rank every usage command; mixing rank and alphabetical comparisons makes order input-dependent.
@@ -319,6 +320,10 @@ export function groupKeybindingRows(
   });
 }
 
+export function isSettingsKeybinding(command: KeybindingCommand) {
+  return showReviewTools || command !== "pullRequest.copyNumber";
+}
+
 export function buildKeybindingRows(
   keybindings: ResolvedKeybindingsConfig,
   platform = navigator.platform,
@@ -387,7 +392,7 @@ export function buildKeybindingRows(
       previewLabels: [],
     });
   }
-  const rows = [...rowsById.values()];
+  const rows = [...rowsById.values()].filter((row) => isSettingsKeybinding(row.command));
 
   const rowsWithConflicts = rows.map((row) => {
     const conflicts = keybindingConflictLabels(
@@ -503,9 +508,11 @@ export function buildKeybindingCommandOptions(
   for (const binding of keybindings) {
     commands.add(binding.command);
   }
-  return [...commands].toSorted((left, right) =>
-    compareCommands(left, right, (command) => commandLabel(command, resolve)),
-  );
+  return [...commands]
+    .filter(isSettingsKeybinding)
+    .toSorted((left, right) =>
+      compareCommands(left, right, (command) => commandLabel(command, resolve)),
+    );
 }
 
 const COMMAND_LABELS: Partial<Record<KeybindingCommand, string>> = {

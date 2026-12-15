@@ -14,7 +14,8 @@ import { mSource, msg, useMessages, type Msg } from "gt-react";
 import { TYPOGRAPHY_ADVANCED_STORAGE_KEY } from "../../appearanceFonts";
 import { writeLocalStorageValue } from "../../hooks/useLocalStorage";
 import type { MessageResolver } from "../../i18n/messages";
-import { commandLabel } from "./KeybindingsSettings.logic";
+import { showReviewTools } from "../../reviewTools";
+import { commandLabel, isSettingsKeybinding } from "./KeybindingsSettings.logic";
 import type { ResolvedSettingsScope } from "./settingsScope";
 
 export type SettingsPath =
@@ -77,6 +78,7 @@ export interface SettingsSearchItem {
   readonly fastWorktreeCheckoutOnly?: boolean;
   readonly agentFeedbackOnly?: boolean;
   readonly textGeneratorsOnly?: boolean;
+  readonly reviewOnly?: true;
   readonly secondary?: boolean;
   readonly requiresThreadAutoSettlement?: boolean;
 }
@@ -106,7 +108,7 @@ export const SETTINGS_SECTION_LABELS: Readonly<Record<SettingsPath, string>> = {
   "/settings/general": msg("General"),
   "/settings/appearance": msg("Appearance"),
   "/settings/chat": msg("Chat"),
-  "/settings/diffs": msg("Diffs & pull requests"),
+  "/settings/diffs": showReviewTools ? msg("Diffs & pull requests") : msg("Diffs"),
   "/settings/keybindings": msg("Keybindings"),
   "/settings/snap-shot": msg("SnapShots"),
   "/settings/providers": msg("Providers"),
@@ -115,7 +117,9 @@ export const SETTINGS_SECTION_LABELS: Readonly<Record<SettingsPath, string>> = {
   "/settings/devices": msg("Devices"),
   "/settings/scheduled-tasks": msg("Scheduled tasks"),
   "/settings/tools": msg("Tools"),
-  "/settings/source-control": msg("Source control & issues"),
+  "/settings/source-control": showReviewTools
+    ? msg("Source control & issues")
+    : msg("Source control"),
   "/settings/worktrees": msg("Worktrees"),
   "/settings/connections": msg("Environments"),
   "/settings/access": msg("Sharing & access"),
@@ -130,7 +134,9 @@ export const SETTINGS_SECTION_LABELS: Readonly<Record<SettingsPath, string>> = {
 /** Sidebar labels; an entry of its own lets a translator shorten one below its page title. */
 export const SETTINGS_NAV_LABELS: Readonly<Record<SettingsPath, string | Msg>> = {
   ...SETTINGS_SECTION_LABELS,
-  "/settings/source-control": msg({ context: "settings navigation item" })`Source control & issues`,
+  "/settings/source-control": showReviewTools
+    ? msg({ context: "settings navigation item" })`Source control & issues`
+    : msg({ context: "settings navigation item" })`Source control`,
   "/settings/access": msg({ context: "settings navigation item" })`Sharing & access`,
 };
 
@@ -214,20 +220,20 @@ export function keybindingSearchAnchorId<Command extends KeybindingCommand>(comm
 
 const untranslated = ((message) => message) as MessageResolver;
 
-const KEYBINDING_SEARCH_ITEMS = STATIC_KEYBINDING_COMMANDS.toSorted((left, right) =>
-  commandLabel(left).localeCompare(commandLabel(right)),
-).map((command) => {
-  const defaultKeys = DEFAULT_KEYBINDINGS.filter((binding) => binding.command === command).map(
-    (binding) => binding.key,
-  );
-  return {
-    id: keybindingSearchAnchorId(command),
-    title: commandLabel(command, untranslated),
-    to: "/settings/keybindings" as const,
-    searchTerms: [command, ...defaultKeys],
-    secondary: true,
-  };
-});
+const KEYBINDING_SEARCH_ITEMS = STATIC_KEYBINDING_COMMANDS.filter(isSettingsKeybinding)
+  .toSorted((left, right) => commandLabel(left).localeCompare(commandLabel(right)))
+  .map((command) => {
+    const defaultKeys = DEFAULT_KEYBINDINGS.filter((binding) => binding.command === command).map(
+      (binding) => binding.key,
+    );
+    return {
+      id: keybindingSearchAnchorId(command),
+      title: commandLabel(command, untranslated),
+      to: "/settings/keybindings" as const,
+      searchTerms: [command, ...defaultKeys],
+      secondary: true,
+    };
+  });
 
 export function sourceControlHostSettingsSearchId(kind: string) {
   return `source-control-host-${kind}` as const;
@@ -270,7 +276,7 @@ const SOURCE_CONTROL_HOST_TERMS = sourceControlClients.definitions
   .flatMap((definition) => [definition.label, ...(definition.searchKeywords ?? [])])
   .join(" ");
 
-const SETTINGS_SEARCH_ITEMS = [
+const ALL_SETTINGS_SEARCH_ITEMS = [
   {
     id: "storage-worktree-keep-when",
     targetId: "storage-worktrees",
@@ -298,13 +304,17 @@ const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [
       msg("Automatic worktree cleanup"),
       msg("Delete worktrees with deleted threads"),
-      msg("Delete merged worktrees"),
+      ...(showReviewTools ? [msg("Delete merged worktrees")] : []),
       msg("Delete inactive worktrees"),
       msg("Delete settled worktrees"),
       msg("Delete unchanged worktrees"),
-      msg(
-        "disk storage automatic delete deleted archived threads old inactive merged settled unchanged worktrees retention days project inherit off custom",
-      ),
+      showReviewTools
+        ? msg(
+            "disk storage automatic delete deleted archived threads old inactive merged settled unchanged worktrees retention days project inherit off custom",
+          )
+        : msg(
+            "disk storage automatic delete deleted archived threads old inactive settled unchanged worktrees retention days project inherit off custom",
+          ),
     ],
   },
   {
@@ -422,9 +432,13 @@ const SETTINGS_SEARCH_ITEMS = [
     title: msg("Thread details"),
     to: "/settings/appearance",
     searchTerms: [
-      msg(
-        "customize show hide panel card environment editor scripts branch pull request git changes servers automations lineage usage limits 5 hour weekly quota tokens context window",
-      ),
+      showReviewTools
+        ? msg(
+            "customize show hide panel card environment editor scripts branch pull request git changes servers automations lineage usage limits 5 hour weekly quota tokens context window",
+          )
+        : msg(
+            "customize show hide panel card environment editor scripts branch git changes servers automations lineage usage limits 5 hour weekly quota tokens context window",
+          ),
     ],
   },
   {
@@ -432,9 +446,13 @@ const SETTINGS_SEARCH_ITEMS = [
     title: msg("Sidebar thread rows"),
     to: "/settings/appearance",
     searchTerms: [
-      msg(
-        "customize layout sidebar thread row card line branch worktree environment machine project pull request issues terminals agents hide move",
-      ),
+      showReviewTools
+        ? msg(
+            "customize layout sidebar thread row card line branch worktree environment machine project pull request issues terminals agents hide move",
+          )
+        : msg(
+            "customize layout sidebar thread row card line branch worktree environment machine project terminals agents hide move",
+          ),
     ],
   },
   {
@@ -518,7 +536,11 @@ const SETTINGS_SEARCH_ITEMS = [
     id: "navigation-entries",
     title: msg("Navigation entries"),
     to: "/settings/general",
-    searchTerms: [msg("hide show sidebar tabs pull requests issues usage")],
+    searchTerms: [
+      showReviewTools
+        ? msg("hide show sidebar tabs pull requests issues usage")
+        : msg("hide show sidebar tabs usage"),
+    ],
   },
   {
     id: "project-order",
@@ -581,7 +603,11 @@ const SETTINGS_SEARCH_ITEMS = [
     to: "/settings/labs",
     // Shown inside the boring sidebar row only while it is on, so search lands on the parent.
     targetId: "boring-sidebar",
-    searchTerms: [msg("beta boring sidebar folder rows multiline branch pull request details")],
+    searchTerms: [
+      showReviewTools
+        ? msg("beta boring sidebar folder rows multiline branch pull request details")
+        : msg("beta boring sidebar folder rows multiline branch details"),
+    ],
   },
   {
     id: "thread-popout-windows",
@@ -833,6 +859,7 @@ const SETTINGS_SEARCH_ITEMS = [
   },
   {
     id: "auto-settle-merged-threads",
+    reviewOnly: true,
     title: msg("Auto-settle merged threads"),
     to: "/settings/threads",
     searchTerms: [msg("pull request merge closed automatically sidebar")],
@@ -841,6 +868,7 @@ const SETTINGS_SEARCH_ITEMS = [
   },
   {
     id: "keep-threads-with-pull-requests",
+    reviewOnly: true,
     title: msg("Keep threads with a PR"),
     to: "/settings/threads",
     targetId: "auto-settle-inactive-threads",
@@ -908,7 +936,11 @@ const SETTINGS_SEARCH_ITEMS = [
     id: "default-diff-file-state",
     title: msg("Default diff file state"),
     to: "/settings/diffs",
-    searchTerms: [msg("collapsed expanded collapse expand files pull request pr code tab")],
+    searchTerms: [
+      showReviewTools
+        ? msg("collapsed expanded collapse expand files pull request pr code tab")
+        : msg("collapsed expanded collapse expand files"),
+    ],
   },
   {
     id: "diff-layout",
@@ -918,6 +950,7 @@ const SETTINGS_SEARCH_ITEMS = [
   },
   {
     id: "proactive-panels",
+    reviewOnly: true,
     title: msg("Open subagents, pull requests, and changes panels proactively"),
     to: "/settings/diffs",
     searchTerms: [
@@ -1405,6 +1438,7 @@ const SETTINGS_SEARCH_ITEMS = [
   },
   {
     id: "pull-request-links-open-in-app",
+    reviewOnly: true,
     title: msg("Open pull requests in T3 Code"),
     to: "/settings/diffs",
     searchTerms: [
@@ -1426,6 +1460,7 @@ const SETTINGS_SEARCH_ITEMS = [
   },
   {
     id: "remove-agent-credits-on-merge",
+    reviewOnly: true,
     title: msg("Remove agent credits when merging"),
     to: "/settings/source-control",
     scope: "project-defaults",
@@ -1435,6 +1470,7 @@ const SETTINGS_SEARCH_ITEMS = [
   },
   {
     id: "pull-request-merge-method",
+    reviewOnly: true,
     title: msg("Default merge method"),
     to: "/settings/source-control",
     scope: "project-defaults",
@@ -1442,6 +1478,7 @@ const SETTINGS_SEARCH_ITEMS = [
   },
   {
     id: "issue-trackers",
+    reviewOnly: true,
     title: msg("Issue trackers"),
     to: "/settings/source-control",
     scope: "environment-defaults",
@@ -1483,23 +1520,28 @@ const SETTINGS_SEARCH_ITEMS = [
   ...sourceControlHostSearchItems(sourceControlClients.definitions),
   {
     id: "source-control-writing-style",
-    title: msg("Commit and pull request writing"),
+    title: showReviewTools ? msg("Commit and pull request writing") : msg("Commit message style"),
     to: "/settings/source-control",
     searchTerms: [
-      msg("Commits & pull requests"),
-      msg(
-        "repository conventions conventional commits custom instructions commit messages change pr pull request merge request titles descriptions body style prompt write my own",
-      ),
+      showReviewTools ? msg("Commits & pull requests") : msg("Commits"),
+      showReviewTools
+        ? msg(
+            "repository conventions conventional commits custom instructions commit messages change pr pull request merge request titles descriptions body style prompt write my own",
+          )
+        : msg(
+            "repository conventions conventional commits custom instructions commit messages titles descriptions body style prompt write my own",
+          ),
     ],
     environmentOnly: true,
     scope: "project-defaults",
   },
   {
     id: "follow-change-request-templates",
+    reviewOnly: true,
     title: msg("Follow pull request templates"),
     to: "/settings/source-control",
     searchTerms: [
-      msg("Commits & pull requests"),
+      showReviewTools ? msg("Commits & pull requests") : msg("Commits"),
       msg("repository pr pull request merge request change request description structure"),
     ],
     environmentOnly: true,
@@ -1510,24 +1552,28 @@ const SETTINGS_SEARCH_ITEMS = [
     title: msg("Source control writer model"),
     to: "/settings/source-control",
     searchTerms: [
-      msg("Commits & pull requests"),
-      msg("override generated commit change request pr titles descriptions branch bookmark"),
+      showReviewTools ? msg("Commits & pull requests") : msg("Commits"),
+      showReviewTools
+        ? msg("override generated commit change request pr titles descriptions branch bookmark")
+        : msg("override generated commit titles descriptions branch bookmark"),
     ],
     environmentOnly: true,
     scope: "project-defaults",
   },
   {
     id: "review-guides",
+    reviewOnly: true,
     title: msg("Review guides (beta)"),
     to: "/settings/source-control",
     searchTerms: [
-      msg("Commits & pull requests"),
+      showReviewTools ? msg("Commits & pull requests") : msg("Commits"),
       msg("pull request pr guided review guide tour beta experimental"),
     ],
     environmentOnly: true,
   },
   {
     id: "review-guide-model",
+    reviewOnly: true,
     title: msg("Review guide model"),
     to: "/settings/source-control",
     // Hidden until review guides are on, so a search lands on the switch that shows it.
@@ -1538,6 +1584,7 @@ const SETTINGS_SEARCH_ITEMS = [
   },
   {
     id: "review-guide-instructions",
+    reviewOnly: true,
     title: msg("Review guide instructions"),
     to: "/settings/source-control",
     targetId: "review-guides",
@@ -1696,6 +1743,7 @@ const SETTINGS_SEARCH_ITEMS = [
   },
   {
     id: "pull-request-routing",
+    reviewOnly: true,
     title: msg("Pull request sharing"),
     to: "/settings/connections",
     searchTerms: [
@@ -1725,9 +1773,17 @@ const SETTINGS_SEARCH_ITEMS = [
   },
 ] as const satisfies ReadonlyArray<SettingsSearchItem>;
 
-export type SettingsSearchItemId = (typeof SETTINGS_SEARCH_ITEMS)[number]["id"];
+export type SettingsSearchItemId = (typeof ALL_SETTINGS_SEARCH_ITEMS)[number]["id"];
 
-const SEARCH_ITEMS_BY_ID = new Map(SETTINGS_SEARCH_ITEMS.map((item) => [item.id, item] as const));
+// Keep all titles addressable by the upstream components, but never offer a
+// search, redirect or navigation target for an unmounted settings row.
+const SETTINGS_SEARCH_ITEMS = ALL_SETTINGS_SEARCH_ITEMS.filter(
+  (item) => showReviewTools || !("reviewOnly" in item),
+);
+
+const SEARCH_ITEMS_BY_ID = new Map(
+  ALL_SETTINGS_SEARCH_ITEMS.map((item) => [item.id, item] as const),
+);
 
 const SETTINGS_CATEGORY_SCOPES: Readonly<Record<SettingsPath, SettingsSearchScope | null>> = {
   "/settings/diagnostics": "environment",

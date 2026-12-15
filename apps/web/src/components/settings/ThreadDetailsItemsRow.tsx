@@ -2,6 +2,7 @@ import { T, useGT, Var } from "gt-react";
 import { ChevronDownIcon } from "lucide-react";
 
 import { updateClientSettings, useClientSettings } from "../../hooks/useSettings";
+import { showReviewTools } from "../../reviewTools";
 import { ThreadDetailsItemsMenuItems } from "../chat/ThreadDetailsItemsMenu";
 import {
   isDefaultThreadDetailsOrder,
@@ -53,7 +54,7 @@ export function ThreadDetailsItemsRow() {
             <ChevronDownIcon aria-hidden />
           </MenuTrigger>
           <MenuPopup align="end">
-            <ThreadDetailsItemsMenuItems />
+            <ThreadDetailsItemsMenuItems branchOnly={!showReviewTools} />
           </MenuPopup>
         </Menu>
       }

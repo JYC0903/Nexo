@@ -9,6 +9,7 @@ import { resolveShortcutCommand } from "../../keybindings";
 import type { MessageResolver } from "../../i18n/messages";
 
 import {
+  buildKeybindingCommandOptions,
   buildKeybindingRows,
   buildWhenVariableOptions,
   filterKeybindingRows,
@@ -21,6 +22,21 @@ import {
 } from "./KeybindingsSettings.logic";
 
 describe("KeybindingsSettings.logic", () => {
+  it("keeps review shortcuts out of the list and command picker without removing bindings", () => {
+    const bindings = compileResolvedKeybindingsConfig([
+      { command: "pullRequest.copyNumber", key: "mod+shift+p" },
+      { command: "chat.new", key: "mod+shift+o" },
+    ]);
+    for (const commands of [
+      buildKeybindingRows(bindings, "MacIntel").map((row) => row.command),
+      buildKeybindingCommandOptions(bindings),
+    ]) {
+      expect(commands).not.toContain("pullRequest.copyNumber");
+      expect(commands).toContain("chat.new");
+    }
+    expect(bindings.some((binding) => binding.command === "pullRequest.copyNumber")).toBe(true);
+  });
+
   it("finds a shortcut by the label its row shows", () => {
     const rows = buildKeybindingRows(
       compileResolvedKeybindingsConfig([

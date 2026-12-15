@@ -60,7 +60,11 @@ import {
 
 import { cn } from "~/lib/utils";
 import { localSidebarRowLayoutSetAt } from "../../hooks/useDefaultTheme";
-import { updateClientSettings, useClientSettings } from "../../hooks/useSettings";
+import {
+  getClientSettings,
+  updateClientSettings,
+  useClientSettings,
+} from "../../hooks/useSettings";
 import { IssueGlyph } from "../issue/issuePresentation";
 import { PullRequestGlyph } from "../pullRequest/pullRequestIcons";
 import {
@@ -73,9 +77,7 @@ import {
   type SidebarRowToken,
   findSidebarRowToken,
   insertSidebarRowSpacer,
-  isDefaultSidebarRowLayout,
   moveSidebarRowToken,
-  resolveSidebarRowLayout,
   setSidebarRowLineKept,
   setSidebarRowTokenForm,
   sidebarRowItemForms,
@@ -107,10 +109,15 @@ import {
 } from "../ui/dialog";
 import { SettingResetButton, SettingsRow } from "./settingsLayout";
 import { useSearchableSetting } from "./settingsSearch";
+import {
+  editableSidebarRowLayout,
+  isDefaultEditableSidebarRowLayout,
+  storedEditableSidebarRowLayout,
+} from "./SidebarRowLayoutRow.logic";
 
 function saveLayout(layout: SidebarRowLayout) {
   updateClientSettings({
-    sidebarRowLayout: storedSidebarRowLayout(layout),
+    sidebarRowLayout: storedEditableSidebarRowLayout(layout, getClientSettings().sidebarRowLayout),
     sidebarRowLayoutSetAt: localSidebarRowLayoutSetAt(),
   });
 }
@@ -124,8 +131,8 @@ function useItemLabel() {
 export function SidebarRowLayoutRow() {
   const gt = useGT();
   const searchableSetting = useSearchableSetting();
-  const isDefault = isDefaultSidebarRowLayout(
-    resolveSidebarRowLayout(useClientSettings((settings) => settings.sidebarRowLayout)),
+  const isDefault = isDefaultEditableSidebarRowLayout(
+    useClientSettings((settings) => settings.sidebarRowLayout),
   );
   const reset = () => saveLayout(DEFAULT_SIDEBAR_ROW_LAYOUT);
   const doneRef = useRef<HTMLButtonElement>(null);
@@ -199,7 +206,7 @@ function SidebarRowLayoutEditor({
 }) {
   const gt = useGT();
   const label = useItemLabel();
-  const layout = resolveSidebarRowLayout(
+  const layout = editableSidebarRowLayout(
     useClientSettings((settings) => settings.sidebarRowLayout),
   );
   // Nothing moves while dragging: an insertion mark shows the drop spot, and the layout changes once
@@ -329,14 +336,14 @@ function SidebarRowLayoutEditor({
     const item = label(found.token.id);
     if (findSidebarRowToken(next, key) === null) {
       // A spacer moved to Hidden is removed, so focus goes to what now sits in its place.
-      const saved = resolveSidebarRowLayout(storedSidebarRowLayout(next))[found.line];
+      const saved = editableSidebarRowLayout(storedSidebarRowLayout(next))[found.line];
       focusKeyRef.current = (saved[found.index] ?? saved[found.index - 1])?.key ?? null;
       setAnnouncement(gt`Removed ${{ item }}.`);
     } else {
       // Saving renumbers spacers by position, so focus the token now at the moved one's place.
       const moved = findSidebarRowToken(next, key)!;
       focusKeyRef.current =
-        resolveSidebarRowLayout(storedSidebarRowLayout(next))[moved.line][moved.index]?.key ?? key;
+        editableSidebarRowLayout(storedSidebarRowLayout(next))[moved.line][moved.index]?.key ?? key;
       setAnnouncement(
         gt`${{ item }} moved to ${{ line: lineLabels[target.line] }}, position ${{ position: (findSidebarRowToken(next, key)?.index ?? 0) + 1 }} of ${{ count: next[target.line].length }}.`,
       );

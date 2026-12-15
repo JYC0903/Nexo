@@ -1,3 +1,4 @@
+import { showReviewTools } from "../../reviewTools";
 import {
   type EnvironmentId,
   isSecretReference,
@@ -267,7 +268,9 @@ const TASKS = [
   { key: "textGenerationModelSelection", label: msg("Thread titles and other generated text") },
   {
     key: "sourceControlWriterModelSelection",
-    label: msg("Commit messages, pull requests, and branch names"),
+    label: showReviewTools
+      ? msg("Commit messages, pull requests, and branch names")
+      : msg("Source control writer model"),
   },
   { key: "speechPostProcessingModelSelection", label: msg("Voice transcript cleanup") },
 ] as const;
