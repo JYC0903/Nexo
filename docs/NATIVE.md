@@ -23,7 +23,7 @@ node --input-type=module -e "import {discover} from './server/native.mjs'; conso
 | 启动 | `--print --verbose --output-format stream-json` | `exec --json --cd <项目> --sandbox <模式> -` |
 | 续聊 | `--resume <UUID>` | 在沙箱参数后使用 `resume <UUID> -` |
 | 事件 | 从 `system/init` 和成功的 `result` 提取 `session_id` 及结果 | 从 `thread.started` 提取 `thread_id`，取最终 `agent_message`，要求收到 `turn.completed` |
-| 默认权限 | 限定内置工具为 Read、Glob、Grep，使用 dontAsk 和 strict-mcp-config，拒绝写入请求 | 每次明确指定 read-only，获本轮授权时改用 workspace-write，并清空额外写入根、排除临时目录 |
+| 默认权限 | 限定内置工具为 Read、Glob、Grep，使用 plan 和 strict-mcp-config，需要询问的操作由 permission-prompts none 拒绝 | 每次明确指定 read-only，获本轮授权时改用 workspace-write，并清空额外写入根、排除临时目录 |
 | 未覆盖 | 交互式审批、MCP 复用、写入、管理插件 | 交互式审批、主动确认沙箱状态、统一管理 MCP 与 Skills |
 
 每次发送创建新进程。只通过 stdin 传入提示，参数走独立数组，不拼接命令行。Windows 支持 PATH 中的原生 EXE、常规 npm 全局安装的 JS 或 EXE 入口，不执行自定义 cmd / PowerShell 包装器。进度仅传递固定文案，不返回完整 stderr、工具输出或推理过程。失败或续聊标识不匹配时停止，15 分钟后尝试终止进程树。终止无法撤回已写入的文件或远程请求。
@@ -48,9 +48,13 @@ $env:NEXO_LOOPBACK_TEST='1'
 try { node --test test/native.test.mjs } finally { Remove-Item Env:NEXO_LOOPBACK_TEST }
 ```
 
-实测常规 7 项通过，开启回环后总计 8 项通过。回环测试启动临时本地服务，在新的临时用户和项目目录中为两个 CLI 分别提供模拟 Messages 与 Responses 协议。使用固定文本响应，不返回工具调用。运行顺序为 Claude → Codex → 关闭并重开 SQLite 存储 → Claude → Codex。
+实测常规 7 项通过，开启回环后总计 8 项通过。回环测试启动临时本地服务，在新的临时用户和 Git 项目目录中分别提供模拟 Messages 与 Responses 协议。固定响应包括下列工具调用，未使用真实模型。临时目录会在测试结束时清理。
 
-断言包括需求记忆随请求发出、下一位 Agent 收到前一位结果、两端恢复原生会话 UUID、Nexo 只补充增量且各 CLI 保留自身上下文。测试覆盖真实子进程、协议解析和本地持久化。未验证真实供应商服务、付费账号、代码生成质量或实际工作区写入。
+1. Claude Code 返回固定方案。Codex 在获得本轮工作区写授权后通过原生 apply_patch 新建 nexo-sample.txt。测试核对磁盘内容。
+2. 关闭并重开 SQLite 存储，切回 Claude Code，用 Read 工具读取样例文件。测试核对工具确实回传了预期内容。最初的 dontAsk 模式在本机拒绝了 Read，因此改用 plan，保留只读工具限制且不授予目录外额外访问权。
+3. 切回 Codex，只读轮次尝试创建 nexo-readonly.txt 被拒。测试确认第二个文件不存在，首个文件内容未变。
+
+同时验证需求记忆随请求发出、下一位 Agent 收到前一位结果、两端恢复原生会话 UUID、Nexo 只补充增量且各 CLI 保留自身上下文。未验证真实供应商服务、付费账号、模型生成和审查质量，也未覆盖其他操作系统的权限行为。
 
 ## 来源和更新
 
