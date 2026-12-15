@@ -235,6 +235,13 @@ kbd {
   font-size: 12px;
   border-radius: 6px;
 }
+.folder-actions {
+  gap: 0;
+}
+.folder-actions > button:last-child {
+  flex: none;
+  color: var(--muted);
+}
 .caption {
   margin: 0 0 5px 0;
 }
@@ -262,7 +269,8 @@ kbd {
   font-size: 14px;
 }
 .project .line > button:last-child {
-  opacity: 0;
+  opacity: 0.72;
+  flex: none;
   padding: 5px;
 }
 .project .line:hover > button:last-child,
@@ -282,14 +290,6 @@ kbd {
 }
 .tree .row {
   padding-left: 13px;
-}
-.tree .plain {
-  padding-left: 33px;
-}
-.tree .child {
-  padding-left: 40px;
-  font-size: 13px;
-  gap: 8px;
 }
 .tree .selected svg {
   color: inherit;

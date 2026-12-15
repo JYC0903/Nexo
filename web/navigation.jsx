@@ -8,20 +8,20 @@ import {
   Settings,
   ChevronRight,
   Folder,
-  FolderPlus,
+  FolderOpen,
+  TextCursorInput,
   MessageSquare,
-  Layers,
   ChevronDown,
   CircleDot,
-  History,
 } from 'lucide-preact'
 import { Button } from './common'
-export function Navigation({ s, t, act, show, menu, hide, fold, toggle, recent, setRecent }) {
+export function Navigation({ s, t, act, show, menu, hide, fold, toggle, recent, setRecent, openFolder, picking }) {
   const pending = s.jobs.filter((j) => ['approval', 'running'].includes(j.status)).length
-  function row(x, indent = '') {
+  function row(x) {
     return (
       <Button
-        cl={'row ' + indent + (x.id === t.id ? ' selected' : '')}
+        key={x.id}
+        cl={x.id === t.id ? 'row selected' : 'row'}
         go={() => {
           act('select', { tid: x.id })
           hide(true)
@@ -37,16 +37,17 @@ export function Navigation({ s, t, act, show, menu, hide, fold, toggle, recent, 
   }
   function group(p) {
     const chats = s.threads.filter((x) => x.pid === p.id)
-    const item = chats[0]
+    const item = chats.find((x) => x.id === t.id) || chats[0]
     const closed = fold[p.id] ?? p.id !== t.pid
     const Arrow = closed ? ChevronRight : ChevronDown
     return (
       <div class="project" key={p.id}>
         <div class="line">
-          <Button cl="row heavy" go={() => toggle(p.id, closed)}>
+          <Button cl="row heavy" title={p.dirs[0] || p.name} aria-expanded={!closed} go={() => toggle(p.id, closed)}>
             <Arrow size={14} />
             <Folder size={16} />
             <span>{p.name}</span>
+            {p.demo && <small>演示</small>}
           </Button>
           <Button
             title={'在 ' + p.name + ' 中新建对话'}
@@ -57,36 +58,7 @@ export function Navigation({ s, t, act, show, menu, hide, fold, toggle, recent, 
             }}
           />
         </div>
-        {!closed && (
-          <div class="tree">
-            {s.requirements
-              .filter((x) => x.pid === p.id)
-              .map((r) => {
-                const collapsed = fold[r.id] ?? r.id !== t.rid
-                return (
-                  <div key={r.id}>
-                    <div class="line">
-                      <Button cl="row req" title={r.title} go={() => toggle(r.id, collapsed)}>
-                        {collapsed ? <ChevronRight size={13} /> : <ChevronDown size={13} />}
-                        <Layers size={15} />
-                        <span>{r.title}</span>
-                      </Button>
-                      <Button
-                        icon={Plus}
-                        title={'在 ' + r.title + ' 中新建对话'}
-                        go={() => {
-                          act('chat', { tid: item.id, rid: r.id })
-                          hide(true)
-                        }}
-                      />
-                    </div>
-                    {!collapsed && chats.filter((x) => x.rid === r.id).map((x) => row(x, 'child'))}
-                  </div>
-                )
-              })}
-            {chats.filter((x) => !x.rid).map((x) => row(x, 'plain'))}
-          </div>
-        )}
+        {!closed && <div class="tree">{chats.map(row)}</div>}
       </div>
     )
   }
@@ -97,6 +69,12 @@ export function Navigation({ s, t, act, show, menu, hide, fold, toggle, recent, 
         Nexo <Button icon={PanelLeft} title="折叠侧栏" go={() => hide()} />
       </div>
       <nav>
+        <div class="line folder-actions">
+          <Button cl="row" icon={FolderOpen} go={openFolder} disabled={picking}>
+            {picking ? '选择文件夹中…' : '打开文件夹'}
+          </Button>
+          <Button icon={TextCursorInput} title="输入文件夹路径" go={() => menu('project')} disabled={picking} />
+        </div>
         <Button
           icon={SquarePen}
           cl="row"
@@ -122,7 +100,6 @@ export function Navigation({ s, t, act, show, menu, hide, fold, toggle, recent, 
           {recent ? '最近会话' : '项目'}
           <ChevronDown size={14} />
         </Button>
-        <Button title="打开项目" icon={FolderPlus} go={() => menu('project')} />
       </div>
       <div class="list">
         {recent

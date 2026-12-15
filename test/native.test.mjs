@@ -17,7 +17,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { runNative, discover } from '../server/native.mjs'
 
 const oldPath = process.env.PATH
-const cwd = mkdtempSync(join(tmpdir(), 'nexo 模拟 CLI '))
+const cwd = realpathSync(mkdtempSync(join(tmpdir(), 'nexo 模拟 CLI ')))
 const sessionId = 'aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa'
 const prompt = '中文\n & echo abc | "hello" %TEMP% --help'
 const expected = { text: '通过', sessionId }
@@ -254,7 +254,7 @@ if (process.env.NEXO_LOOPBACK_TEST === '1')
   test('real CLI handoff with isolated homes, loopback model and SQLite restart', async (t) => {
     const { openStore } = await import('../server/store.mjs')
     const requests = []
-    const project = join(realpathSync(cwd), 'project')
+    const project = join(cwd, 'project')
     const proxy = loopbackModel(requests, project)
     t.after(() => proxy.close())
     await new Promise((resolve, reject) => proxy.once('error', reject).listen(0, '127.0.0.1', resolve))
@@ -339,8 +339,7 @@ if (process.env.NEXO_LOOPBACK_TEST === '1')
     t.after(() => store.close())
     const act = (action) => store.act({ tid: store.view().active, ...action })
     act({ type: 'project', kind: 'local', dirs: [project] })
-    act({ type: 'upgrade', title: '回环接力', goal: '试验 CLI 恢复' })
-    act({ type: 'memory', scope: 'requirement', text: 'MEMORY-NEXO' })
+    act({ type: 'memory', scope: 'project', text: 'MEMORY-NEXO' })
     const tid = store.view().active
     for (const [index, agent] of ['claude', 'codex', 'claude', 'codex'].entries()) {
       if (index === 2) {

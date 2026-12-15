@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import { DatabaseSync } from 'node:sqlite'
-import { mkdirSync, writeFileSync, renameSync, realpathSync, statSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, writeFileSync, renameSync, realpathSync, statSync } from 'node:fs'
 import { join, isAbsolute, basename } from 'node:path'
 import { execFileSync } from 'node:child_process'
 import { seed, thread, clean, id, handoff, visibleMemory, promptFor } from './context.mjs'
@@ -69,12 +69,70 @@ function message(role, text, extra = {}) {
   }
 }
 
-export function openStore(dir, run) {
-  mkdirSync(dir, { recursive: true })
+// The old shared notes must never become project-wide. Copy them only to the
+// conversations that could see them before migration, including expired notes.
+function migrateChats(s, home, dir) {
+  // Older virtual projects included the unexpanded home (e.g. /var on macOS).
+  // Only expand that known prefix, never rebind a project to a changed symlink.
+  for (const p of s.projects) {
+    if (p.dirs[0] === join(home, 'projects', p.id)) p.dirs[0] = join(dir, 'projects', p.id)
+  }
+  function members(pid, rid, title = '历史记录') {
+    const chats = s.threads.filter((t) => t.pid === pid && rid && t.rid === rid)
+    if (chats.length) return chats
+    // The last member may have moved elsewhere. Recover its notes separately.
+    const recovered = { ...thread(pid, title), rid, updated: 0 }
+    s.threads.push(recovered)
+    return [recovered]
+  }
+  const notes = []
+  for (const { id: rid, pid, title, goal, decision, tasks = [] } of s.requirements) {
+    const demo = s.projects.find((p) => p.id === pid)?.demo
+    const fields = [
+      '主题 · ' + title,
+      decision && '已确认决策 · ' + decision,
+      goal && '目标 · ' + goal,
+      ...tasks.map((x) => (x.done ? '完成 · ' : '待办 · ') + x.title),
+    ].filter(Boolean)
+    for (const t of members(pid, rid, title)) {
+      for (const field of fields) {
+        // Keep each entry editable in the 2,000 code unit memory editor.
+        const parts = field.length > 2000 ? field.match(/[\s\S]{1,1000}/gu) : [field]
+        for (const text of parts)
+          notes.push({ id: id(), pid, tid: t.id, demo, scope: 'chat', text, source: '历史记录 · ' + title })
+      }
+    }
+  }
+  s.memory = s.memory.flatMap(({ rid, ...m }) => {
+    if (m.scope !== 'requirement') return m
+    const chats = members(m.pid, rid)
+    const original = chats.find((t) => t.id === m.tid) || chats[0]
+    return chats.map((t) => ({
+      ...m,
+      scope: 'chat',
+      tid: t.id,
+      id: t === original ? m.id : id(),
+      sourceTid: m.tid,
+    }))
+  })
+  s.memory = s.memory.concat(notes)
+  for (const t of s.threads) delete t.rid
+  delete s.requirements
+}
+
+export function openStore(home, run) {
+  mkdirSync(home, { recursive: true })
+  const dir = realpathSync.native(home)
   const db = new DatabaseSync(join(dir, 'nexo.sqlite'))
   db.exec('CREATE TABLE IF NOT EXISTS workspace(k INTEGER PRIMARY KEY, body TEXT NOT NULL)')
   const row = db.prepare('SELECT body FROM workspace WHERE k=1').get()
   const s = row ? JSON.parse(row.body) : seed()
+  if (s.requirements) {
+    // Preserve the original SQLite snapshot before the first write in the new format.
+    const backup = mkdtempSync(join(dir, 'before-folders-'))
+    db.prepare('VACUUM INTO ?').run(join(backup, 'nexo.sqlite'))
+    migrateChats(s, home, dir)
+  }
   const controllers = new Map()
   const save = () => {
     s.revision = (s.revision || 0) + 1
@@ -82,20 +140,14 @@ export function openStore(dir, run) {
     const md = s.memory
       .map((m) => {
         const p = s.projects.find((x) => x.id === m.pid)
-        const r = s.requirements.find((x) => x.id === m.rid)
         return [
           '## ' +
             (m.expired ? '[过期] ' : '') +
-            [
-              m.demo ? '演示' : '本地',
-              m.scope,
-              m.scope === 'global' ? '' : p?.name,
-              m.scope === 'requirement' ? r?.title : '',
-            ]
+            [m.demo ? '演示' : '本地', m.scope, m.scope === 'global' ? '' : p?.name]
               .filter(Boolean)
               .join(' / '),
           m.text,
-          '来源 ' + m.source + ' · ' + m.tid,
+          '来源 ' + m.source + ' · ' + (m.sourceTid || m.tid),
         ].join('\n\n')
       })
       .join('\n\n')
@@ -161,10 +213,10 @@ export function openStore(dir, run) {
     }
   }
   function act(a) {
-    const t = s.threads.find((x) => x.id === a.tid)
+    const tid = a.type === 'project' ? s.active : a.tid
+    const t = s.threads.find((x) => x.id === tid)
     check(t, '请重新选择会话')
     const p = s.projects.find((x) => x.id === t.pid)
-    const r = s.requirements.find((x) => x.id === t.rid)
     const busy = s.jobs.some((x) => x.tid === t.id && x.status === 'running')
     const agent = a.agent
     const append = (x) => {
@@ -172,21 +224,28 @@ export function openStore(dir, run) {
       s.active = x.id
     }
     const validAgent = () => check(['codex', 'claude'].includes(agent), '未知 Agent')
-    if (['switch', 'undo', 'send', 'assign', 'upgrade', 'reset'].includes(a.type))
-      check(!busy, '当前会话正在执行')
+    if (['switch', 'undo', 'send', 'reset'].includes(a.type)) check(!busy, '当前会话正在执行')
     switch (a.type) {
       case 'project': {
         const dirs = []
         if (a.kind === 'local') {
-          check(Array.isArray(a.dirs) && a.dirs.length > 0 && a.dirs.length <= 8)
-          for (const d of a.dirs) {
-            check(typeof d === 'string' && isAbsolute(d) && !/^[/\\]{2}/.test(d), '请填写本机绝对路径')
-            const path = realpathSync(d)
-            check(statSync(path).isDirectory(), '请选择文件夹')
-            if (!dirs.includes(path)) dirs.push(path)
+          check(Array.isArray(a.dirs) && a.dirs.length === 1, '请选择一个项目文件夹')
+          const [d] = a.dirs
+          check(typeof d === 'string' && isAbsolute(d) && !/^[/\\]{2}/.test(d), '请填写本机绝对路径')
+          const path = realpathSync.native(d)
+          check(statSync(path).isDirectory(), '请选择文件夹')
+          const existing = s.projects.find((x) => !x.demo && x.dirs[0] === path)
+          if (existing) {
+            const latest = s.threads
+              .filter((x) => x.pid === existing.id)
+              .sort((a, b) => b.updated - a.updated)[0]
+            if (latest) s.active = latest.id
+            else append(thread(existing.id))
+            break
           }
+          dirs.push(path)
         } else check(['demo', 'virtual'].includes(a.kind))
-        const name = value(a.name || basename(dirs[0] || ''), 80)
+        const name = dirs.length && !a.name ? clean(basename(dirs[0]) || dirs[0]) : value(a.name, 80)
         const pid = id()
         if (a.kind === 'virtual') {
           dirs.push(join(dir, 'projects', pid))
@@ -200,14 +259,13 @@ export function openStore(dir, run) {
         s.active = t.id
         break
       case 'chat': {
-        if (a.rid) check(s.requirements.some((x) => x.pid === p.id && x.id === a.rid))
-        const x = thread(p.id, a.rid || '')
+        const x = thread(p.id)
         x.agent = t.agent
         append(x)
         break
       }
       case 'fork': {
-        const x = thread(p.id, t.rid, t.title + ' · 分支')
+        const x = thread(p.id, t.title + ' · 分支')
         x.agent = t.agent
         x.messages = structuredClone(t.messages)
         append(x)
@@ -219,37 +277,6 @@ export function openStore(dir, run) {
       case 'rename':
         t.title = value(a.title, 80)
         break
-      case 'upgrade': {
-        const req = { id: id(), pid: p.id, title: value(a.title, 80), goal: value(a.goal, 3000), tasks: [] }
-        s.requirements.unshift(req)
-        if (a.create) append(thread(p.id, req.id))
-        else {
-          if (t.rid) t.sessions = {}
-          t.rid = req.id
-        }
-        break
-      }
-      case 'assign':
-        check(!a.rid || s.requirements.some((x) => x.id === a.rid && x.pid === p.id))
-        t.rid = a.rid || ''
-        t.sessions = {}
-        break
-      case 'edit':
-        check(r)
-        Object.assign(r, {
-          title: value(a.title, 80),
-          goal: value(a.goal, 3000),
-          decision: clean(a.decision).slice(0, 2000),
-        })
-        break
-      case 'task':
-        check(r)
-        if (a.id) {
-          const item = r.tasks.find((x) => x.id === a.id)
-          check(item)
-          item.done = !item.done
-        } else r.tasks.push({ id: id(), title: value(a.text), done: false })
-        break
       case 'memory': {
         if (a.id) {
           const m = visibleMemory(s, t).find((x) => x.id === a.id)
@@ -258,15 +285,11 @@ export function openStore(dir, run) {
           else if (a.expire) m.expired = !m.expired
           else m.text = value(a.text, 2000)
         } else {
-          check(
-            ['global', 'project', 'requirement', 'chat'].includes(a.scope) &&
-              (a.scope !== 'requirement' || r),
-          )
+          check(['global', 'project', 'chat'].includes(a.scope))
           s.memory.unshift({
             id: id(),
             tid: t.id,
             pid: t.pid,
-            rid: t.rid,
             demo: p.demo,
             scope: a.scope,
             text: value(a.text, 2000),
@@ -351,11 +374,7 @@ export function openStore(dir, run) {
               agent,
               '已记录「' +
                 text.slice(0, 60) +
-                '」。' +
-                (r
-                  ? '当前目标是「' + r.goal.slice(0, 120) + '」。'
-                  : '可以将本次讨论升级为需求，记录目标和验收条件。') +
-                '\n\n这是演示回复，未执行本地操作。',
+                '」。可以换一个 Agent 接着聊。\n\n这是演示回复，未执行本地操作。',
               { detail: '查看交接内容', info: h.text },
             ),
           )

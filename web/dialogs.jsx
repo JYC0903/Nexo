@@ -1,25 +1,8 @@
-import { useEffect, useState } from 'preact/hooks'
+import { useEffect, useRef, useState } from 'preact/hooks'
 import { Button, Dialog, labels, scopes, Avatar, Pick } from './common'
-import {
-  Check,
-  ChevronRight,
-  FolderOpen,
-  Search,
-  Star,
-  GitFork,
-  Layers,
-  Pencil,
-  Plus,
-  ArrowRightLeft,
-  RefreshCw,
-} from 'lucide-preact'
+import { Check, ChevronRight, FolderOpen, Star, GitFork, Pencil, RefreshCw } from 'lucide-preact'
 
 const titles = {
-  project: '打开项目',
-  upgrade: '升级为需求',
-  create: '新建需求',
-  edit: '编辑需求',
-  assign: '归入已有需求',
   rename: '重命名对话',
   search: '搜索',
   favorites: '收藏',
@@ -31,12 +14,82 @@ const titles = {
   options: '模型与推理',
   mode: '工作模式',
 }
-export function Modals({
+function OpenFolder({ act, query, close, show }) {
+  const [path, setPath] = useState('')
+  const [pending, setPending] = useState('')
+  const [hint, setHint] = useState('')
+  const busy = useRef(false)
+  async function run(action) {
+    if (busy.current) return
+    busy.current = true
+    setPending(action)
+    setHint('')
+    try {
+      if (action === 'browse') {
+        const result = await query('pickFolder')
+        if (result?.path) setPath(result.path)
+        else if (result?.path !== '') setHint('无法选择文件夹，请手动粘贴本机路径。')
+      } else if (await act('project', { kind: 'local', dirs: [path.trim()] })) {
+        close()
+        show('')
+      }
+    } finally {
+      busy.current = false
+      setPending('')
+    }
+  }
+  function submit(e) {
+    e.preventDefault()
+    if (path.trim()) run('open')
+  }
+  return (
+    <Dialog title="打开文件夹" close={close}>
+      <form onSubmit={submit}>
+        <div class="line">
+          <label for="folder-path">本机文件夹路径</label>
+          <Button cl="outline" icon={FolderOpen} disabled={!!pending} go={() => run('browse')}>
+            {pending === 'browse' ? '选择中…' : '浏览'}
+          </Button>
+        </div>
+        <input
+          id="folder-path"
+          name="path"
+          autoFocus
+          required
+          autoComplete="off"
+          spellCheck={false}
+          placeholder="粘贴文件夹的绝对路径"
+          value={path}
+          disabled={!!pending}
+          onInput={(e) => {
+            setPath(e.target.value)
+            setHint('')
+          }}
+        />
+        {hint && (
+          <div class="warn" role="alert">
+            {hint}
+          </div>
+        )}
+        <p>文件夹名称将用作项目名称。请仅打开可信的文件夹。</p>
+        <div class="actions">
+          <Button go={close}>取消</Button>
+          <button class="primary" disabled={!!pending || !path.trim()}>
+            {pending === 'open' ? '打开中…' : '打开'}
+          </button>
+        </div>
+      </form>
+    </Dialog>
+  )
+}
+export function Modals(props) {
+  return props.modal === 'project' ? <OpenFolder {...props} /> : <ChatModal {...props} />
+}
+function ChatModal({
   modal,
   menu,
   s,
   p,
-  r,
   t,
   act,
   query,
@@ -50,37 +103,20 @@ export function Modals({
   setOpts,
   draft,
 }) {
-  const [kind, setKind] = useState('local')
   const [key, setKey] = useState('')
   const [preview, setPreview] = useState()
-  const [scope, setScope] = useState(memory?.scope || (r ? 'requirement' : 'project'))
+  const [scope, setScope] = useState(memory?.scope || 'project')
   const [write, setWrite] = useState(false)
   const [effort, setEffort] = useState(opts.effort || '')
   const [model, setModel] = useState(opts.model || '')
   const changing = target !== t.agent
-  const edit = modal === 'edit'
-  const editingReq = ['upgrade', 'create', 'edit'].includes(modal)
-  const first = t.messages.find((m) => m.role === 'user')?.text
-  const simple = [
-    'project',
-    'upgrade',
-    'create',
-    'edit',
-    'assign',
-    'rename',
-    'memory',
-    'options',
-    'confirm',
-    'handoff',
-  ].includes(modal)
+  const simple = ['rename', 'memory', 'options', 'confirm', 'handoff'].includes(modal)
   useEffect(() => {
     if (['handoff', 'confirm'].includes(modal))
       query('preview', { agent: target, latest: modal === 'confirm' ? draft : '' }).then(setPreview)
   }, [target, modal])
   async function submit(e) {
     e.preventDefault()
-    const data = Object.fromEntries(new FormData(e.currentTarget))
-    let ok
     if (modal === 'options') {
       setOpts({ ...opts, effort, model: model.trim() })
       close()
@@ -95,34 +131,18 @@ export function Modals({
       if (!changing || (await act('switch', { agent: target }))) close()
       return
     }
-    if (modal === 'project')
-      ok = await act('project', {
-        ...data,
-        kind,
-        dirs: data.path
-          ?.split(/\r?\n/)
-          .map((x) => x.trim())
-          .filter(Boolean),
-      })
-    else if (modal === 'memory') ok = await act('memory', { ...data, id: memory?.id, scope })
-    else ok = await act(modal === 'create' ? 'upgrade' : modal, { ...data, create: modal === 'create' })
-    if (ok) {
+    if (modal !== 'rename' && modal !== 'memory') return
+    const data = Object.fromEntries(new FormData(e.currentTarget))
+    if (await act(modal, modal === 'memory' ? { ...data, id: memory?.id, scope } : data)) {
       close()
-      if (editingReq || modal === 'assign') show('requirement')
-      else if (modal === 'memory') show('memory')
-      else if (modal === 'project') show('')
+      if (modal === 'memory') show('memory')
     }
   }
   const available = s.threads.filter((x) =>
     modal === 'favorites'
       ? x.favorite
       : !key ||
-        [
-          x.title,
-          s.projects.find((p) => p.id === x.pid)?.name,
-          s.requirements.find((r) => r.id === x.rid)?.title,
-          ...x.messages.map((m) => m.text),
-        ]
+        [x.title, s.projects.find((p) => p.id === x.pid)?.name, ...x.messages.map((m) => m.text)]
           .join(' ')
           .toLowerCase()
           .includes(key.toLowerCase()),
@@ -130,82 +150,6 @@ export function Modals({
   return (
     <Dialog title={titles[modal]} close={close}>
       <form onSubmit={submit}>
-        {modal === 'project' && (
-          <>
-            <div class="segments">
-              {Object.entries({ local: '本地目录', virtual: '虚拟项目', demo: '演示项目' }).map(([k, v]) => (
-                <Button cl={kind === k ? 'selected' : ''} go={() => setKind(k)}>
-                  {v}
-                </Button>
-              ))}
-            </div>
-            {kind === 'local' && (
-              <label>
-                目录绝对路径
-                <textarea name="path" required placeholder="E:\ideaproject\Nexo" rows="2" />
-              </label>
-            )}
-            <label>
-              项目名称
-              <input
-                name="name"
-                maxLength="80"
-                required={kind !== 'local'}
-                placeholder={kind === 'local' ? '默认使用文件夹名称' : '输入名称'}
-              />
-            </label>
-            <p>
-              {kind === 'local'
-                ? '每行一个本机目录。首版只在第一个目录执行，附加目录仅登记。请仅打开可信项目。'
-                : kind === 'demo'
-                  ? '使用模拟数据，不调用本机 CLI。'
-                  : '在独立数据目录创建工作区。Codex 仍会执行目录信任检查。'}
-            </p>
-          </>
-        )}
-        {editingReq && (
-          <>
-            <label>
-              需求名称
-              <input
-                name="title"
-                required
-                maxLength="80"
-                value={edit ? r.title : modal === 'upgrade' ? t.title : ''}
-              />
-            </label>
-            <label>
-              目标与验收条件
-              <textarea
-                name="goal"
-                required
-                maxLength="3000"
-                rows="4"
-                value={edit ? r.goal : modal === 'upgrade' ? first?.slice(0, 3000) : ''}
-              />
-            </label>
-            {edit && (
-              <label>
-                已确认决策
-                <textarea name="decision" rows="3" value={r.decision} maxLength="2000" />
-              </label>
-            )}
-          </>
-        )}
-        {modal === 'assign' && (
-          <label>
-            当前项目
-            <select name="rid" value={t.rid}>
-              <option value="">普通对话</option>
-              {s.requirements
-                .filter((x) => x.pid === p.id)
-                .map((x) => (
-                  <option value={x.id}>{x.title}</option>
-                ))}
-            </select>
-            <p>保留可见对话，下次发送会重新交接。</p>
-          </label>
-        )}
         {modal === 'rename' && (
           <label>
             对话名称
@@ -214,14 +158,7 @@ export function Modals({
         )}
         {modal === 'memory' && (
           <>
-            {!memory?.id && (
-              <Pick
-                label="记忆范围"
-                value={scope}
-                onChange={setScope}
-                options={Object.fromEntries(Object.entries(scopes).filter(([k]) => r || k !== 'requirement'))}
-              />
-            )}
+            {!memory?.id && <Pick label="记忆范围" value={scope} onChange={setScope} options={scopes} />}
             <label>
               记忆内容
               <textarea name="text" value={memory?.text?.slice(0, 2000)} rows="5" required maxLength="2000" />
@@ -234,7 +171,7 @@ export function Modals({
             {modal === 'search' && (
               <input
                 autoFocus
-                placeholder="搜索项目、需求、对话和消息"
+                placeholder="搜索项目、对话和消息"
                 onInput={(e) => setKey(e.target.value)}
               />
             )}
@@ -269,17 +206,6 @@ export function Modals({
             <Button cl="row" icon={Pencil} go={() => menu('rename')}>
               重命名
             </Button>
-            {!r && (
-              <Button cl="row" icon={Layers} go={() => menu('upgrade')}>
-                升级为需求
-              </Button>
-            )}
-            <Button cl="row" icon={ArrowRightLeft} go={() => menu('assign')}>
-              归入已有需求
-            </Button>
-            <Button cl="row" icon={Plus} go={() => menu('create')}>
-              新建需求
-            </Button>
             <Button
               cl="row"
               icon={GitFork}
@@ -291,7 +217,7 @@ export function Modals({
               从此处分叉
             </Button>
             <Button cl="row" icon={FolderOpen} go={() => menu('project')}>
-              打开项目
+              打开文件夹
             </Button>
           </>
         )}
@@ -404,11 +330,8 @@ export function Modals({
             <Button go={close}>取消</Button>
             <button class="primary" disabled={['handoff', 'confirm'].includes(modal) && !preview}>
               {{
-                project: '打开项目',
                 confirm: write ? '确认并请求写入' : '确认调用',
                 handoff: changing ? '确认切换' : '完成',
-                upgrade: '升级为需求',
-                create: '创建需求',
               }[modal] || '保存'}
             </button>
           </div>

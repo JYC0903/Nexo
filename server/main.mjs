@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { homedir } from 'node:os'
 import { discover, runNative } from './native.mjs'
+import { pickFolder } from './folder.mjs'
 import { openStore } from './store.mjs'
 const port = Number(process.env.NEXO_PORT || 4317)
 const host = '127.0.0.1:' + port
@@ -54,6 +55,7 @@ const server = createServer(async (req, res) => {
       chunks.push(buf)
     }
     const a = JSON.parse(Buffer.concat(chunks).toString())
+    if (a.type === 'pickFolder') return res.end(JSON.stringify({ path: await pickFolder() }))
     if (a.type === 'send' && a.confirmed === true && !a.stamp) return fail(400, '请核对本轮交接预览')
     if (a.type === 'discover') await reload()
     const state = store.view()

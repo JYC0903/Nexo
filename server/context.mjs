@@ -23,14 +23,12 @@ export function visibleMemory(s, t) {
       m.demo === project.demo &&
       (m.scope === 'global' ||
         (m.pid === t.pid &&
-          (m.scope === 'project' ||
-            (m.scope === 'requirement' && t.rid && m.rid === t.rid) ||
-            (m.scope === 'chat' && m.tid === t.id)))),
+          (m.scope === 'project' || (m.scope === 'chat' && m.tid === t.id)))),
   )
 }
 
 export function handoff(s, t, agent, latest = '', budget = 9000) {
-  const r = s.requirements.find((r) => r.id === t.rid)
+  const project = s.projects.find((p) => p.id === t.pid)
   const cursor = t.sessions[agent]?.cursor || 0
   const initial = t.messages.find((m) => m.role === 'user')
   const lines = []
@@ -50,10 +48,9 @@ export function handoff(s, t, agent, latest = '', budget = 9000) {
     budget -= l.length + 1
   }
   add('当前指令', latest, 4000)
-  add('需求', r?.title || t.title, 160)
-  add('目标', r?.goal || initial?.text)
-  add('已确认决策', r?.decision)
-  add('任务', r?.tasks.map((x) => (x.done ? '完成 ' : '待办 ') + x.title).join(' / '))
+  add('项目', project.name, 160)
+  add('对话', t.title, 160)
+  add('起始目标', initial?.text)
   add('工作区变化（需复核）', t.git, 900)
   const memories = visibleMemory(s, t).filter((m) => !m.expired)
   add('有效记忆', memories.map((m) => m.text).join('\n'), 1400)
@@ -82,11 +79,10 @@ export function promptFor(context) {
   )
 }
 
-export function thread(pid, rid = '', title = '新对话') {
+export function thread(pid, title = '新对话') {
   return {
     id: id(),
     pid,
-    rid,
     title,
     agent: 'claude',
     sessions: {},
@@ -98,28 +94,14 @@ export function thread(pid, rid = '', title = '新对话') {
 
 export function seed() {
   const p = { id: id(), name: 'Nexo', demo: true, dirs: [] }
-  const q = { id: id(), name: 'Atlas Design', demo: true, dirs: [] }
-  const r = {
-    id: id(),
-    pid: p.id,
-    title: '跨 Agent 上下文接力',
-    goal: '在一条会话内切换 Agent，保留当前需求和执行记录。',
-    decision: '为每个 Agent 独立保存原生会话标识和同步位置。',
-    tasks: ['梳理会话结构', '实现增量交接', '补充回退测试'].map((title, i) => ({
-      id: id(),
-      title,
-      done: i < 2,
-    })),
-  }
-  const r2 = { id: id(), pid: p.id, title: '项目记忆与检索', goal: '跨会话共享项目知识', tasks: [] }
-  const t = thread(p.id, r.id, '会话切换与上下文同步')
+  const t = thread(p.id, '会话切换与上下文同步')
   t.agent = 'codex'
   t.messages = [
     { role: 'user', text: '切换 Agent 时，怎样让 Codex 接着 Claude 的工作继续做？', time: '10:24' },
     {
       role: 'claude',
       time: '10:24',
-      text: '建议保留一条统一对话，为每个 Agent 分别记录原生会话和同步位置。\n\n1. **首次切换**　传递需求、已确认的决策和最近的消息。\n2. **切回原 Agent**　恢复原生会话，只补充离开后的变化。',
+      text: '建议保留一条统一对话，为每个 Agent 分别记录原生会话和同步位置。\n\n1. **首次切换**　传递目标、已确认的决策和最近的消息。\n2. **切回原 Agent**　恢复原生会话，只补充离开后的变化。',
       detail: '梳理了 3 个文件',
       info: 'src/session.ts\nsrc/handoff.ts\ntest/handoff.test.ts',
     },
@@ -138,23 +120,15 @@ export function seed() {
     'diff --git a/src/handoff.ts b/src/handoff.ts\n--- a/src/handoff.ts\n+++ b/src/handoff.ts\n@@ -8,1 +8,2 @@\n-return messages\n+const cursor = sessions[agent]?.cursor ?? 0\n+return messages.slice(cursor)\ndiff --git a/test/handoff.test.ts b/test/handoff.test.ts\n--- a/test/handoff.test.ts\n+++ b/test/handoff.test.ts\n@@ -1,0 +1,2 @@\n+expect(sync(history, 2)).toEqual(history.slice(2))\n+expect(sync([], 0)).toEqual([])'
   return {
     active: t.id,
-    projects: [p, q],
-    requirements: [r, r2],
-    threads: [
-      t,
-      thread(p.id, r.id, '交接协议设计'),
-      thread(p.id, r2.id, '记忆分层策略'),
-      thread(p.id, '', '移动端交互草案'),
-      thread(q.id, '', '组件规范'),
-    ],
+    projects: [p],
+    threads: [t],
     memory: [
       {
         id: id(),
-        scope: 'requirement',
-        text: r.decision,
+        scope: 'chat',
+        text: '已确认决策 · 为每个 Agent 独立保存原生会话标识和同步位置。',
         demo: true,
         pid: p.id,
-        rid: r.id,
         tid: t.id,
         source: '方案讨论 · 演示',
       },

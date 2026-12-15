@@ -4,7 +4,7 @@ import { marked } from 'marked'
 import DOMPurify from 'dompurify'
 
 export const labels = { claude: 'Claude Code', codex: 'Codex' }
-export const scopes = { global: '全局', project: '项目', requirement: '需求', chat: '会话' }
+export const scopes = { global: '全局', project: '项目', chat: '会话' }
 export const statuses = {
   approval: '待审批',
   running: '执行中',

@@ -1,17 +1,15 @@
 import { useState, useEffect } from 'preact/hooks'
-import { X, Plus, Pencil, Trash2, Archive, RefreshCw, ArrowUpRight, Check, FolderOpen } from 'lucide-preact'
+import { X, Plus, Pencil, Trash2, Archive, RefreshCw, ArrowUpRight, FolderOpen } from 'lucide-preact'
 import { Button, Pick, labels, scopes, statuses, Avatar } from './common'
 
 const titles = {
-  requirement: '需求概览',
   jobs: '任务中心',
   memory: '共享记忆',
   changes: '文件变更',
   settings: '设置',
 }
-export function Details({ panel, s, t, p, r, act, menu, close, query, pref, setPref, editMemory }) {
+export function Details({ panel, s, t, p, act, menu, close, query, pref, setPref, editMemory }) {
   const [git, gitSet] = useState(null)
-  const [task, setTask] = useState('')
   const [filter, setFilter] = useState('all')
   const refresh = () => query('changes').then(gitSet)
   useEffect(() => {
@@ -21,10 +19,7 @@ export function Details({ panel, s, t, p, r, act, menu, close, query, pref, setP
     (m) =>
       m.demo === p.demo &&
       (m.scope === 'global' ||
-        (m.pid === p.id &&
-          (m.scope === 'project' ||
-            (m.scope === 'requirement' && t.rid && m.rid === t.rid) ||
-            (m.scope === 'chat' && m.tid === t.id)))),
+        (m.pid === p.id && (m.scope === 'project' || (m.scope === 'chat' && m.tid === t.id)))),
   )
   const settings = (key, val) => setPref({ ...pref, [key]: val })
   const todo = s.jobs
@@ -37,75 +32,6 @@ export function Details({ panel, s, t, p, r, act, menu, close, query, pref, setP
         <Button icon={X} title="关闭详情" go={close} />
       </header>
       <div class="content">
-        {panel === 'requirement' &&
-          (r ? (
-            <>
-              <div class="line">
-                <h3>{r.title}</h3>
-                <Button title="编辑需求" icon={Pencil} go={() => menu('edit')} />
-              </div>
-              <h4>目标</h4>
-              <p>{r.goal}</p>
-              <h4>关键决策</h4>
-              <p>{r.decision || '暂无确认的决策'}</p>
-              <h4>
-                任务 {r.tasks.length > 0 && r.tasks.filter((x) => x.done).length + ' / ' + r.tasks.length}
-              </h4>
-              {r.tasks.map((x) => (
-                <label class="task">
-                  <input type="checkbox" checked={x.done} onChange={() => act('task', { id: x.id })} />
-                  <span class={x.done ? 'done' : ''}>{x.title}</span>
-                </label>
-              ))}
-              <form
-                class="line"
-                onSubmit={async (e) => {
-                  e.preventDefault()
-                  if (await act('task', { text: task })) setTask('')
-                }}
-              >
-                <input
-                  placeholder="添加任务"
-                  value={task}
-                  onInput={(e) => setTask(e.target.value)}
-                  required
-                />
-                <button title="添加任务">
-                  <Plus size={17} />
-                </button>
-              </form>
-              <h4>最近工作</h4>
-              {t.messages.some((m) => ['claude', 'codex', 'error'].includes(m.role)) ? (
-                <p>
-                  {t.messages
-                    .findLast((m) => ['claude', 'codex', 'error'].includes(m.role))
-                    .text.slice(0, 280)}
-                </p>
-              ) : (
-                <p>当前对话还没有执行记录。</p>
-              )}
-              {r.tasks.some((x) => !x.done) && <p>下一步　{r.tasks.find((x) => !x.done).title}</p>}
-              <h4>相关会话</h4>
-              {s.threads
-                .filter((x) => x.rid === r.id)
-                .map((x) => (
-                  <Button cl="row" icon={ArrowUpRight} go={() => act('select', { tid: x.id })}>
-                    {x.title}
-                  </Button>
-                ))}
-              <Button cl="outline" icon={Plus} go={() => act('chat', { rid: r.id })}>
-                新建相关对话
-              </Button>
-            </>
-          ) : (
-            <>
-              <p>当前是普通对话。升级为需求后可维护目标、决策和任务。</p>
-              <Button cl="primary" go={() => menu('upgrade')}>
-                升级为需求
-              </Button>
-              <Button go={() => menu('assign')}>归入已有需求</Button>
-            </>
-          ))}
         {panel === 'jobs' && (
           <>
             <Pick
@@ -173,7 +99,7 @@ export function Details({ panel, s, t, p, r, act, menu, close, query, pref, setP
                   <Button
                     cl="link"
                     go={() => {
-                      act('select', { tid: m.tid })
+                      act('select', { tid: m.sourceTid || m.tid })
                       close()
                     }}
                   >
@@ -269,7 +195,7 @@ export function Details({ panel, s, t, p, r, act, menu, close, query, pref, setP
             <h4>项目目录</h4>
             <pre>{p.dirs.join('\n') || '演示项目，不调用本地模型。'}</pre>
             <Button cl="outline" icon={FolderOpen} go={() => menu('project')}>
-              打开项目
+              打开文件夹
             </Button>
             <h4>连接</h4>
             <p>仅本机访问 · 远程访问已关闭</p>

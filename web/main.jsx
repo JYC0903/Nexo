@@ -6,7 +6,6 @@ import {
   Brain,
   FileDiff,
   Ellipsis,
-  Layers,
   ArrowUp,
   ChevronDown,
   Plus,
@@ -67,7 +66,7 @@ function App() {
   const input = useRef()
   const t = s?.threads.find((x) => x.id === s.active)
   const p = s?.projects.find((x) => x.id === t.pid)
-  const r = s?.requirements.find((x) => x.id === t.rid)
+  const [picking, setPicking] = useState(false)
   const busy = s?.jobs.find((x) => x.tid === t.id && x.status === 'running')
   const draft = drafts[t?.id] || ''
   const key = t?.id + t?.agent
@@ -133,10 +132,10 @@ function App() {
   }, [t?.id, t?.messages.length])
   useEffect(() => {
     if (!t) return
-    setFold((prev) => ({ ...prev, [t.pid]: false, ...(t.rid ? { [t.rid]: false } : {}) }))
+    setFold((prev) => ({ ...prev, [t.pid]: false }))
     setModal('')
     setMemory({})
-  }, [t?.id, t?.rid])
+  }, [t?.id])
   useEffect(() => {
     const el = input.current
     if (el) {
@@ -175,10 +174,35 @@ function App() {
     if (result) {
       accept(result)
       fail('')
+      if (type === 'project') {
+        setRecent(false)
+        const active = result.threads.find((x) => x.id === result.active)
+        if (active) setFold((prev) => ({ ...prev, [active.pid]: false }))
+      }
       if (['select', 'chat', 'project', 'fork'].includes(type)) hide(true)
       return true
     }
     return false
+  }
+  async function openFolder() {
+    if (picking) return
+    setPicking(true)
+    fail('')
+    try {
+      const picked = await query('pickFolder')
+      if (!picked) {
+        menu('project')
+        return
+      }
+      if (!picked.path) return
+      if (await act('project', { kind: 'local', dirs: [picked.path] })) {
+        setPanel('')
+        setModal('')
+        input.current?.focus()
+      }
+    } finally {
+      setPicking(false)
+    }
   }
   function hide(onlySmall = false) {
     if (!onlySmall || small()) setNav(false)
@@ -217,7 +241,7 @@ function App() {
     else menu('confirm')
   }
   if (!s) return <div class="loading">{offline ? '本机服务未连接，正在重试…' : '正在打开 Nexo…'}</div>
-  const info = { s, t, p, r, act, menu, query, show }
+  const info = { s, t, p, act, menu, query, show }
   const notice = offline ? '本机服务已断开，正在重新连接。' : error || s.warning
   return (
     <div class={'layout ' + pref.theme + (panel ? ' withPanel' : '')}>
@@ -227,6 +251,8 @@ function App() {
           <Navigation
             {...info}
             hide={hide}
+            openFolder={openFolder}
+            picking={picking}
             fold={fold}
             toggle={(id, state) => setFold({ ...fold, [id]: !state })}
             recent={recent}
@@ -238,20 +264,14 @@ function App() {
         <header class="top">
           {!nav && <Button icon={PanelLeft} title="打开侧栏" go={() => setNav(true)} />}
           <div class="crumbs">
-            <Button go={() => menu('project')}>{p.name}</Button>
+            <Button title={p.dirs[0] || p.name} go={() => menu('project')}>{p.name}</Button>
             <ChevronRight size={14} />
-            <Button cl="current" title={r?.title || t.title} go={() => show('requirement')}>
-              {r?.title || t.title}
+            <Button cl="current" title={t.title} go={() => menu('rename')}>
+              {t.title}
             </Button>
             {p.demo && <span class="demo">演示</span>}
           </div>
           <div class="bar">
-            <Button
-              title="需求概览"
-              cl={panel === 'requirement' ? 'selected' : ''}
-              icon={Layers}
-              go={() => show(panel === 'requirement' ? '' : 'requirement')}
-            />
             <Button
               title="文件变更"
               cl={panel === 'changes' ? 'selected' : ''}
@@ -272,16 +292,16 @@ function App() {
             {!t.messages.length && (
               <div class="blank">
                 <img width="44" src="/mark.svg" alt="" />
-                <h2>{r?.title || '从哪里开始？'}</h2>
-                <p>{r?.goal || (p.demo ? '这里是演示项目，消息不会发送给模型。' : p.dirs[0])}</p>
-                <div class="actions">
-                  <Button icon={Layers} cl="outline" go={() => (r ? show('requirement') : menu('upgrade'))}>
-                    {r ? '需求概览' : '升级为需求'}
-                  </Button>
-                  <Button icon={FolderOpen} cl="outline" go={() => menu('project')}>
-                    打开项目
-                  </Button>
-                </div>
+                <h2>{p.demo ? '打开文件夹，开始对话' : p.name}</h2>
+                <p>{p.demo ? '选择本机文件夹即可创建项目。留在演示中只会收到模拟回复。' : p.dirs[0]}</p>
+                {p.demo && (
+                  <div class="actions">
+                    <Button icon={FolderOpen} cl="primary" go={openFolder} disabled={picking}>
+                      打开文件夹
+                    </Button>
+                    <Button go={() => menu('project')} disabled={picking}>输入路径</Button>
+                  </div>
+                )}
               </div>
             )}
             {t.messages.map((m, i) => (

@@ -54,7 +54,7 @@ try { node --test test/native.test.mjs } finally { Remove-Item Env:NEXO_LOOPBACK
 2. 关闭并重开 SQLite 存储，切回 Claude Code，用 Read 工具读取样例文件。测试核对工具确实回传了预期内容。最初的 dontAsk 模式在本机拒绝了 Read，因此改用 plan，保留只读工具限制且不授予目录外额外访问权。
 3. 切回 Codex，只读轮次尝试创建 nexo-readonly.txt 被拒。测试确认第二个文件不存在，首个文件内容未变。
 
-同时验证需求记忆随请求发出、下一位 Agent 收到前一位结果、两端恢复原生会话 UUID、Nexo 只补充增量且各 CLI 保留自身上下文。未验证真实供应商服务、付费账号、模型生成和审查质量，也未覆盖其他操作系统的权限行为。
+当前回环用例验证项目记忆随请求发出、下一位 Agent 收到前一位结果、两端恢复原生会话 UUID、Nexo 只补充增量且各 CLI 保留自身上下文。未验证真实供应商服务、付费账号、模型生成和审查质量，也未覆盖其他操作系统的权限行为。
 
 ## 来源和更新
 
