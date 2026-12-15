@@ -1,6 +1,8 @@
 # 本地原生 Agent
 
-2026-12-15 在 Windows 11、Node.js 22.20.0 上验证。实现位于 [server/native.mjs](../server/native.mjs)，接力逻辑位于 [server/context.mjs](../server/context.mjs) 和 [server/store.mjs](../server/store.mjs)。
+> 以下记录对应已移除的单机原型（`a10da1e`），不代表当前仓库的依赖或运行环境。
+
+2026-12-15 在 Windows 11、Node.js 22.20.0 上验证。实现位于 `server/native.mjs`，接力逻辑位于 `server/context.mjs` 和 `server/store.mjs`。
 
 ## 运行前
 
