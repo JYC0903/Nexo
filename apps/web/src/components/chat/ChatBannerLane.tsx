@@ -11,6 +11,8 @@ import {
   ProviderStatusBanner,
 } from "./ProviderStatusBanner";
 import { dismissThreadErrorBannerForSession, ThreadErrorBanner } from "./ThreadErrorBanner";
+import { CodexWriterBusyBanner } from "./CodexWriterBusyBanner";
+import { isCodexWriterConflict } from "./codexWriter";
 
 /**
  * The banners pinned above the timeline. The dismiss handlers are built here from plain
@@ -26,6 +28,7 @@ export function ChatBannerLane(props: {
   threadErrorClass: OrchestrationV2ProviderFailureClass | null;
   threadErrorCode: string | null;
   threadErrorBannerKey: string | null;
+  codexWriter: { canOperate: boolean; copy: () => Promise<void> } | null;
   setThreadError: (threadId: ThreadId | null, error: string | null) => void;
   setThreadErrorBannerDismissTick: Dispatch<SetStateAction<number>>;
 }) {
@@ -38,9 +41,15 @@ export function ChatBannerLane(props: {
     threadErrorClass,
     threadErrorCode,
     threadErrorBannerKey,
+    codexWriter,
     setThreadError,
     setThreadErrorBannerDismissTick,
   } = props;
+  const dismiss = () => {
+    setThreadError(threadId, null);
+    dismissThreadErrorBannerForSession(threadErrorBannerKey);
+    setThreadErrorBannerDismissTick((tick) => tick + 1);
+  };
   return (
     <div className="chat-banner-lane pointer-events-none absolute top-0 z-30 flex flex-col">
       <ProviderStatusBanner
@@ -49,16 +58,23 @@ export function ChatBannerLane(props: {
         onDismiss={() => dismissProviderStatusBannerForSession(providerStatusDismissalKey)}
         onOpenProviderSetup={onOpenProviderSetup}
       />
-      <ThreadErrorBanner
-        error={threadError}
-        errorClass={threadErrorClass}
-        errorCode={threadErrorCode}
-        onDismiss={() => {
-          setThreadError(threadId, null);
-          dismissThreadErrorBannerForSession(threadErrorBannerKey);
-          setThreadErrorBannerDismissTick((tick) => tick + 1);
-        }}
-      />
+      {codexWriter && threadError && isCodexWriterConflict(threadError, threadErrorCode) ? (
+        <CodexWriterBusyBanner
+          key={threadErrorBannerKey ?? JSON.stringify([props.environmentId, threadId])}
+          environmentId={props.environmentId}
+          threadId={threadId}
+          canOperate={codexWriter.canOperate}
+          copy={codexWriter.copy}
+          onDismiss={dismiss}
+        />
+      ) : (
+        <ThreadErrorBanner
+          error={threadError}
+          errorClass={threadErrorClass}
+          errorCode={threadErrorCode}
+          onDismiss={dismiss}
+        />
+      )}
     </div>
   );
 }

@@ -9488,6 +9488,9 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           },
           canReuseContextUsage: canReuseCodexContextUsage,
           normalizeThreadLoadModelSelection: normalizeCodexThreadLoadModelSelection,
+          // A loaded Codex thread holds its native writer. Even with a viewer, let the next
+          // turn resume it rather than keeping other clients locked out while idle.
+          idleTimeoutMs: 60_000,
           // Exec sessions, background terminals and subagents all live in the app-server process.
           backgroundTasksEndWithProcess: true,
           // Idle release can beat delayed subagent resumes: Codex reports them completed between turns with no resume-expected signal.

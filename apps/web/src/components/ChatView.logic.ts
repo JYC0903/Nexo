@@ -1321,6 +1321,7 @@ export function isCompactCommandMessage(message: ChatMessage): boolean {
 // one win when they collide.
 export type LocalThreadErrorEntry = {
   readonly message: string | null;
+  readonly code?: string;
   readonly at: number;
 };
 
@@ -1401,10 +1402,14 @@ export function makeThreadErrorSetter(input: {
     update: SetStateAction<Record<string, LocalThreadErrorEntry>>,
   ) => void;
 }) {
-  return (targetThreadId: ThreadId | null, error: string | null) => {
+  return (targetThreadId: ThreadId | null, error: string | null, code?: string) => {
     if (!targetThreadId) return;
     const nextError = sanitizeThreadErrorMessage(error);
-    const nextEntry: LocalThreadErrorEntry = { message: nextError, at: Date.now() };
+    const nextEntry: LocalThreadErrorEntry = {
+      message: nextError,
+      ...(code === undefined ? {} : { code }),
+      at: Date.now(),
+    };
     const { routeThreadRef, serverThreadRef } = input;
     if (
       serverThreadRef &&
@@ -1413,7 +1418,8 @@ export function makeThreadErrorSetter(input: {
       serverThreadRef.threadId === targetThreadId
     ) {
       input.setLocalServerErrorsByThreadKey((existing) => {
-        if ((existing[input.routeThreadKey]?.message ?? null) === nextError) {
+        const current = existing[input.routeThreadKey];
+        if ((current?.message ?? null) === nextError && current?.code === code) {
           return existing;
         }
         return { ...existing, [input.routeThreadKey]: nextEntry };

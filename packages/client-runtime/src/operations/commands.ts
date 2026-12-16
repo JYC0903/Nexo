@@ -285,11 +285,13 @@ export interface ForkThreadFromRunInput extends CommandMetadata {
   readonly title?: string;
 }
 
-export interface ForkSideChatInput extends CommandMetadata {
+export interface CopyCodexConversationInput extends CommandMetadata {
   readonly sourceThreadId: ThreadId;
   readonly targetThreadId: ThreadId;
   readonly title?: string;
 }
+
+export type ForkSideChatInput = CopyCodexConversationInput;
 
 export interface MergeThreadBackInput extends CommandMetadata {
   readonly sourceThreadId: ThreadId;
@@ -1225,6 +1227,22 @@ export const stopThreadSession = Effect.fn("EnvironmentCommands.stopThreadSessio
   }
   return result;
 });
+
+export const copyCodexConversation = Effect.fn("EnvironmentCommands.copyCodexConversation")(
+  function* (input: CopyCodexConversationInput) {
+    return yield* dispatch({
+      type: "thread.fork",
+      commandId: yield* allocateCommandId(input),
+      createdBy: "user",
+      creationSource: input.creationSource ?? "web",
+      sourceThreadId: input.sourceThreadId,
+      targetThreadId: input.targetThreadId,
+      sourcePoint: { type: "latest_stable" },
+      copyCodexHistory: true,
+      ...(input.title === undefined ? {} : { title: input.title }),
+    });
+  },
+);
 
 export const forkThreadFromRun = Effect.fn("EnvironmentCommands.forkThreadFromRun")(function* (
   input: ForkThreadFromRunInput,

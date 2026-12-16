@@ -230,6 +230,7 @@ import { userFacingDispatchErrorMessage } from "./orchestration-v2/UserFacingErr
 import * as ProviderRegistry from "./provider/ProviderRegistry.ts";
 import * as SecretCheck from "./secrets/SecretCheck.ts";
 import * as AcpRegistrySessions from "./provider/AcpRegistrySessions.ts";
+import * as CodexWriterPreflight from "./provider/CodexWriterPreflight.ts";
 import * as ProviderInstanceRegistry from "./provider/ProviderInstanceRegistry.ts";
 import * as AcpRegistrySupport from "@t3tools/provider-acp-registry/server/AcpRegistrySupport";
 import * as AcpRegistryRuntimeCoordinator from "@t3tools/provider-acp-registry/server/AcpRegistryRuntimeCoordinator";
@@ -3402,6 +3403,7 @@ const layerWsRpc = (
         const acpRegistryRuntimeCoordinator =
           yield* AcpRegistryRuntimeCoordinator.AcpRegistryRuntimeCoordinator;
         const acpRegistrySessions = yield* AcpRegistrySessions.AcpRegistrySessions;
+        const codexWriterPreflight = yield* CodexWriterPreflight.CodexWriterPreflight;
         const providerMaintenanceRunner =
           yield* ProviderMaintenanceRunner.ProviderMaintenanceRunner;
         const providerAuth = yield* ProviderAuthService.ProviderAuthService;
@@ -4641,6 +4643,7 @@ const layerWsRpc = (
           [WS_METHODS.agentSessionsScan]: (input) => agentSessionScanner.scan(input.historyRange),
           [WS_METHODS.agentSessionsImport]: (input) =>
             agentSessionImporter.importRecentAgentThreads(input),
+          [WS_METHODS.codexWriterPreflight]: (input) => codexWriterPreflight.check(input),
           [WS_METHODS.memoryManage]: (input) =>
             manageMemoryWithPreview(sql, projectService, threadManagement, input),
           [WS_METHODS.assetsCreateUrl]:
@@ -5137,6 +5140,7 @@ export const layer = Layer.unwrap(
               // Handler-context reporters see only request defects, not server-wide defects.
               Layer.provide(DefectReporter.layer),
               Layer.provide(AcpRegistrySessions.layer),
+              Layer.provide(CodexWriterPreflight.layer),
               Layer.provide(Layer.succeed(SqlClient.SqlClient, sql)),
               // Installs outlive the connection that started them and lock across clients.
               Layer.provide(

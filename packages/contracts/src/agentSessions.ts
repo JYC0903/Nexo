@@ -1,5 +1,11 @@
 import * as Schema from "effect/Schema";
-import { IsoDateTime, NonNegativeInt, ProjectId, TrimmedNonEmptyString } from "./baseSchemas.ts";
+import {
+  IsoDateTime,
+  NonNegativeInt,
+  ProjectId,
+  ThreadId,
+  TrimmedNonEmptyString,
+} from "./baseSchemas.ts";
 import { ProviderInstanceId } from "./providerInstance.ts";
 
 export const AgentSessionSource = Schema.Literals(["claudeAgent", "codex", "pi"]);
@@ -94,5 +100,23 @@ export class AgentSessionScanError extends Schema.TaggedError<AgentSessionScanEr
 ) {
   override get message(): string {
     return `Failed to scan agent sessions during ${this.operation}.`;
+  }
+}
+
+// No native session ID, file path, or process information crosses this boundary.
+export const CodexWriterPreflightInput = Schema.Struct({ threadId: ThreadId });
+export type CodexWriterPreflightInput = typeof CodexWriterPreflightInput.Type;
+
+export const CodexWriterPreflightResult = Schema.Struct({
+  status: Schema.Literals(["busy", "available", "unknown"]),
+});
+export type CodexWriterPreflightResult = typeof CodexWriterPreflightResult.Type;
+
+export class CodexWriterPreflightError extends Schema.TaggedError<CodexWriterPreflightError>()(
+  "CodexWriterPreflightError",
+  {},
+) {
+  override get message(): string {
+    return "Could not check this Codex conversation.";
   }
 }

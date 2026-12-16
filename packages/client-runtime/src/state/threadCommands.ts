@@ -39,6 +39,7 @@ import {
   deleteThread,
   editQueuedRun,
   interruptThreadTurn,
+  copyCodexConversation,
   forkSideChat,
   forkThreadFromRun,
   markThreadUnread,
@@ -489,6 +490,15 @@ export function createThreadEnvironmentAtoms<R, E>(
       execute: stopThreadSession,
       scheduler,
       concurrency,
+    }),
+    copyCodexConversation: createEnvironmentCommand(runtime, {
+      label: "environment-data:commands:thread:copy-codex-conversation",
+      execute: copyCodexConversation,
+      scheduler,
+      concurrency: {
+        mode: "serial",
+        key: ({ environmentId, input }) => JSON.stringify([environmentId, input.sourceThreadId]),
+      },
     }),
     forkFromRun: createEnvironmentCommand(runtime, {
       label: "environment-data:commands:thread:fork-from-run",

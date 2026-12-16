@@ -2,7 +2,10 @@ import { createMemoryHistory } from "@tanstack/react-router";
 import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
   ORCHESTRATION_V2_WS_METHODS,
+  ProviderDriverKind,
+  ProviderThreadId,
   ThreadId,
+  type OrchestrationV2ProviderThread,
   WS_METHODS,
   type OrchestrationV2ThreadLaunchInput,
 } from "@t3tools/contracts";
@@ -482,8 +485,79 @@ it("a draft opened with a pull request chip starts with the caret after the chip
   await vi.waitFor(() => expect(editor.element().textContent?.trimEnd().endsWith("/")).toBe(true));
 });
 
+it("keeps a busy Codex draft unsent until an explicit send and checks only its native conversation", async () => {
+  const thread = threadWithHistory("busy-codex", 1);
+  const at = thread.runs[0]!.requestedAt;
+  const driver = ProviderDriverKind.make("codex");
+  const provider: OrchestrationV2ProviderThread = {
+    id: ProviderThreadId.make("source-codex"),
+    driver,
+    providerInstanceId: thread.modelSelection!.instanceId,
+    providerSessionId: null,
+    appThreadId: thread.id,
+    ownerNodeId: null,
+    nativeThreadRef: { driver, nativeId: "native-codex", strength: "strong" },
+    nativeConversationHeadRef: null,
+    status: "idle",
+    firstRunOrdinal: 1,
+    lastRunOrdinal: 1,
+    handoffIds: [],
+    forkedFrom: null,
+    pendingBackgroundTasks: [],
+    contextUsage: null,
+    nativeMetadata: null,
+    goal: null,
+    createdAt: at,
+    updatedAt: at,
+  };
+  using _environment = installFakeEnvironment([{ ...thread, providerThreads: [provider] }], {
+    acceptCommands: true,
+  });
+  let status = "busy";
+  const check = vi.fn(() => Effect.succeed({ status }));
+  using _preflight = answerRpc(WS_METHODS.codexWriterPreflight, check);
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
+  );
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, { router: false });
+  await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();
+  expect(check).not.toHaveBeenCalled();
+  const editor = page.getByTestId("composer-editor");
+  await userEvent.click(editor);
+  await insertText("Continue later");
+  await userEvent.keyboard("{Enter}");
+  const recheck = page.getByRole("button", { name: "Check again" });
+  await expect.element(recheck).toBeVisible();
+  expect(check).toHaveBeenCalledWith({ threadId: thread.id });
+  await expect.element(editor).toHaveTextContent("Continue later");
+  const messages = () =>
+    dispatchedCommands().filter((command) => command.type === "message.dispatch");
+  expect(messages()).toEqual([]);
+  await recheck.click();
+  await expect.element(page.getByText("This conversation is still in use.")).toBeVisible();
+  status = "available";
+  await recheck.click();
+  await expect.element(recheck).not.toBeInTheDocument();
+  expect(messages()).toEqual([]);
+  expect(readComposerDraftPrompt(scopeThreadRef(ENVIRONMENT_ID, thread.id))).toBe("Continue later");
+  // Losing the advisory check is not a reason to refuse an explicit send.
+  status = "unknown";
+  await userEvent.click(editor);
+  await userEvent.keyboard("{Enter}");
+  await vi.waitFor(() => expect(messages()).toHaveLength(1));
+  expect(messages()[0]?.text).toBe("Continue later");
+  expect(check).toHaveBeenCalledTimes(4);
+});
+
 it("a rejected send leaves the timeline when a new draft was typed meanwhile", async () => {
   const thread = threadWithHistory("rejected-send", 1);
+  const check = vi.fn(() => Effect.succeed({ status: "busy" }));
+  using _preflight = answerRpc(WS_METHODS.codexWriterPreflight, check);
   using _environment = installFakeEnvironment([thread], {
     acceptCommands: true,
     holdCommand: (command) => command.type === "message.dispatch",
@@ -508,6 +582,8 @@ it("a rejected send leaves the timeline when a new draft was typed meanwhile", a
   await vi.waitFor(() =>
     expect(dispatchedCommands().map((command) => command.type)).toContain("message.dispatch"),
   );
+  // Never check a new or copied conversation without a native provider binding.
+  expect(check).not.toHaveBeenCalled();
   await expect.element(page.getByText("Failed prompt")).toBeVisible();
   await userEvent.keyboard("Next draft");
 

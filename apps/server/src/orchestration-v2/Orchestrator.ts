@@ -248,6 +248,11 @@ import {
   isForkableSourceRunStatus,
   ThreadForkServiceV2,
 } from "./ThreadForkService.ts";
+import {
+  canCopyCodexHistory,
+  codexCopyEvents,
+  COPY_MESSAGE_LIMIT,
+} from "./codexConversationCopy.ts";
 import { newGroupFor } from "./threadGroups.ts";
 import { planThreadDeletion } from "./ThreadDeletion.ts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
@@ -6900,6 +6905,36 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         commandId: command.commandId,
         threadId: command.targetThreadId,
       });
+    }
+
+    if (command.copyCodexHistory) {
+      if (
+        !canCopyCodexHistory(sourceProjection, command) ||
+        sourceProjection.runs.some(isActiveRun)
+      ) {
+        return yield* new OrchestratorDispatchError({
+          commandId: command.commandId,
+          commandType: command.type,
+          cause: "Only a private, idle Codex conversation can be copied.",
+        });
+      }
+      const { messages } = yield* mapDispatchError(command)(
+        projectionStore.getThreadRecords(command.sourceThreadId, ["messages"], {
+          messageRoles: ["user", "assistant"],
+          recentMessageLimit: COPY_MESSAGE_LIMIT,
+        }),
+      );
+      const now = yield* DateTime.now;
+      const { target, history } = codexCopyEvents(sourceProjection, command, messages, now);
+      const creation = yield* makeEvent(command, {
+        type: "thread.created",
+        threadId: target.id,
+        providerInstanceId: target.providerInstanceId,
+        occurredAt: now,
+        payload: target,
+      });
+      yield* Ref.update(events, (existing) => [...existing, creation, ...history]);
+      return;
     }
 
     const sourceRun = runForSourcePoint(sourceProjection, command.sourcePoint);

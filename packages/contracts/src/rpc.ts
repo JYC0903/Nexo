@@ -138,6 +138,9 @@ import {
   AgentSessionScanInput,
   AgentSessionScanResult,
   AgentSessionScanError,
+  CodexWriterPreflightError,
+  CodexWriterPreflightInput,
+  CodexWriterPreflightResult,
 } from "./agentSessions.ts";
 import { MemoryError, MemoryInput, MemorySnapshot } from "./memory.ts";
 import {
@@ -545,6 +548,7 @@ export const WS_METHODS = {
   filesystemGetMetadata: "filesystem.getMetadata",
   agentSessionsScan: "agentSessions.scan",
   agentSessionsImport: "agentSessions.import",
+  codexWriterPreflight: "codex.writerPreflight",
   memoryManage: "memory.manage",
   assetsCreateUrl: "assets.createUrl",
   assetsPersistChatAttachments: "assets.persistChatAttachments",
@@ -1914,6 +1918,12 @@ const WsAgentSessionsScanRpc = Rpc.make(WS_METHODS.agentSessionsScan, {
   error: Schema.Union([AgentSessionScanError, EnvironmentAuthorizationError]),
 });
 
+const WsCodexWriterPreflightRpc = Rpc.make(WS_METHODS.codexWriterPreflight, {
+  payload: CodexWriterPreflightInput,
+  success: CodexWriterPreflightResult,
+  error: Schema.Union([CodexWriterPreflightError, EnvironmentAuthorizationError]),
+});
+
 const WsMemoryManageRpc = Rpc.make(WS_METHODS.memoryManage, {
   payload: MemoryInput,
   success: MemorySnapshot,
@@ -2896,6 +2906,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsFilesystemGetMetadataRpc,
   WsAgentSessionsScanRpc,
   WsAgentSessionsImportRpc,
+  WsCodexWriterPreflightRpc,
   WsMemoryManageRpc,
   WsAssetsCreateUrlRpc,
   WsAssetsPersistChatAttachmentsRpc,

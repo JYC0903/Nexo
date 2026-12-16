@@ -29,6 +29,7 @@ import {
   type EnvironmentId,
   type ModelSelection,
   type PreviewAnnotationPayload,
+  type ProviderInstanceId,
   type ResponseContextRecord,
   type ScopedThreadRef,
   type ThreadContextRecord,
@@ -109,6 +110,8 @@ import {
 import { environmentServerConfigsAtom, serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { threadEnvironment } from "../../state/threads";
+import { useCodexWriterPreflight } from "../../state/codexWriter";
+import { CODEX_WRITER_CONFLICT, CODEX_WRITER_CONFLICT_TITLE } from "./codexWriter";
 import { vcsEnvironment } from "../../state/vcs";
 import { runMobileComposerTransition } from "./draftHeroTransition";
 import { useClientSettingsHydrated } from "../../hooks/useSettings";
@@ -243,6 +246,7 @@ interface ComposerSendInput {
   readonly activeProjectDefaultModelSelection: ModelSelection | null;
   readonly activeMessageCount: number;
   readonly isServerThread: boolean;
+  readonly nativeCodexInstanceId: ProviderInstanceId | null;
   readonly isLocalDraftThread: boolean;
   readonly isGitRepo: boolean;
   /** Undefined until the project folder's Git status has loaded. */
@@ -415,6 +419,7 @@ export function useComposerSend(input: ComposerSendInput) {
   const handleNewThread = useNewThreadHandler();
   const navigate = useNavigate();
   const clientSettingsHydrated = useClientSettingsHydrated();
+  const checkCodexWriter = useCodexWriterPreflight();
   const startThreadTurn = useOrchestrationCommand(threadEnvironment.startTurn, {
     reportFailure: false,
   });
@@ -1235,6 +1240,23 @@ export function useComposerSend(input: ComposerSendInput) {
     if (attachmentCapabilitiesBeforeUpload.fileBlockReason !== null) {
       sendInFlightRef.current = false;
       setThreadError(threadIdForSend, attachmentCapabilitiesBeforeUpload.fileBlockReason);
+      return;
+    }
+    // Only a resume can contend for an existing native conversation. Keep this inside the
+    // send lock, before uploads, approval redirects, optimistic rows and clearing the draft.
+    if (
+      isServerThread &&
+      ctxSelectedProvider === "codex" &&
+      input.nativeCodexInstanceId === ctxSelectedModelSelection.instanceId &&
+      freshArm === undefined &&
+      phase !== "running" &&
+      phase !== "connecting" &&
+      !sendQueuesBehindSetup &&
+      approvalFeedbackTarget === undefined &&
+      (await checkCodexWriter(environmentId, threadIdForSend)) === "busy"
+    ) {
+      sendInFlightRef.current = false;
+      setThreadError(threadIdForSend, m(CODEX_WRITER_CONFLICT_TITLE), CODEX_WRITER_CONFLICT);
       return;
     }
     const turnUsesAttachmentUploads =

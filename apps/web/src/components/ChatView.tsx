@@ -87,6 +87,8 @@ import { threadCanStartHandoff } from "@t3tools/client-runtime/state/peerLinks";
 import { canMoveThreadWorkspaceAtom } from "../state/threadWorkspace";
 import { MissingWorkspaceWarning } from "./chat/ThreadWorkspaceDialog";
 import { ChatBannerLane } from "./chat/ChatBannerLane";
+import { CODEX_WRITER_CONFLICT, isCodexWriterConflict } from "./chat/codexWriter";
+import { useCodexCopy } from "./chat/useCodexCopy";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import {
@@ -977,7 +979,8 @@ export default function ChatView(props: ChatViewProps) {
   const localDraftError = serverThread
     ? null
     : ((draftId ? localDraftErrorsByDraftId[draftId]?.message : null) ?? null);
-  const localServerError = localServerErrorsByThreadKey[routeThreadKey]?.message ?? null;
+  const localServerErrorEntry = localServerErrorsByThreadKey[routeThreadKey];
+  const localServerError = localServerErrorEntry?.message ?? null;
   const promotedDraftError =
     serverThread && draftId ? localDraftErrorsByDraftId[draftId] : undefined;
   if (promotedDraftError !== undefined && draftId) {
@@ -1223,7 +1226,7 @@ export default function ChatView(props: ChatViewProps) {
     runtimeErrorSource: serverRuntime?.lastErrorSource ?? null,
   });
   const threadErrorBannerKey =
-    threadErrorSessionDismissal === null
+    threadErrorSessionDismissal === null || localServerErrorEntry?.code === CODEX_WRITER_CONFLICT
       ? null
       : getThreadErrorBannerKey(
           routeThreadKey,
@@ -3507,8 +3510,31 @@ export default function ChatView(props: ChatViewProps) {
     scrollToEnd,
     setThreadError,
   });
+  const copyCodexConversation = useCodexCopy({
+    environmentId,
+    threadId: activeThread?.id,
+    title: activeThread?.title,
+    serverProjection,
+    serverError: serverRuntime?.lastError ?? null,
+    serverErrorCode: serverRuntime?.lastErrorCode ?? null,
+  });
+  // A local preflight must reappear even after dismissing an older failed run. When the
+  // user dismisses or resolves it, don't uncover the same server-side conflict underneath.
+  const previousWriterErrorKey =
+    localServerErrorEntry?.code === CODEX_WRITER_CONFLICT &&
+    isCodexWriterConflict(serverRuntime?.lastError ?? null, serverRuntime?.lastErrorCode)
+      ? getThreadErrorBannerKey(
+          routeThreadKey,
+          serverRuntime?.lastError ?? null,
+          serverRuntime?.lastErrorSource,
+        )
+      : null;
   const { onSend, captureDetachedSend } = useComposerSend({
     environmentId,
+    nativeCodexInstanceId:
+      activeProviderThread?.driver === "codex" && activeProviderThread.nativeThreadRef?.nativeId
+        ? activeProviderThread.providerInstanceId
+        : null,
     workspaceMissing: missingWorkspace !== null,
     routeThreadKey,
     currentRouteThreadKeyRef,
@@ -4124,9 +4150,22 @@ export default function ChatView(props: ChatViewProps) {
                 threadErrorIsServerRuntimeError ? (serverRuntime?.lastErrorClass ?? null) : null
               }
               threadErrorCode={
-                threadErrorIsServerRuntimeError ? (serverRuntime?.lastErrorCode ?? null) : null
+                threadErrorIsServerRuntimeError
+                  ? (serverRuntime?.lastErrorCode ?? null)
+                  : (localServerErrorEntry?.code ?? null)
               }
-              threadErrorBannerKey={threadErrorBannerKey}
+              threadErrorBannerKey={previousWriterErrorKey ?? threadErrorBannerKey}
+              codexWriter={
+                isServerThread &&
+                (activeProviderThread?.driver ??
+                  activeRuntime?.providerName ??
+                  selectedProvider) === "codex"
+                  ? {
+                      canOperate: canOperateThread && !activeEnvironmentUnavailable,
+                      copy: copyCodexConversation,
+                    }
+                  : null
+              }
               setThreadError={setThreadError}
               setThreadErrorBannerDismissTick={setThreadErrorBannerDismissTick}
             />
