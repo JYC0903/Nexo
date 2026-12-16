@@ -186,6 +186,63 @@ describe("instance-scoped model selection", () => {
     });
   });
 
+  it("uses the gateway default only for inherited Claude draft selections", () => {
+    const instanceId = ProviderInstanceId.make("claudeAgent");
+    const driver = ProviderDriverKind.make("claudeAgent");
+    const original = provider({
+      provider: driver,
+      instanceId,
+      models: ["claude-opus-5-5", "gateway-flash[1m]"],
+    });
+    const gateway = {
+      ...original,
+      auth: { ...original.auth, endpoint: "https://gateway.example" },
+      models: original.models.map((model) => ({
+        ...model,
+        isDefault: model.slug === "gateway-flash[1m]",
+        isConfiguredDefault: model.slug === "gateway-flash[1m]",
+      })),
+    };
+    const previous = createModelSelection(instanceId, "claude-opus-5-5", [
+      { id: "effort", value: "high" },
+    ]);
+    const draft = {
+      activeProvider: instanceId,
+      modelSelectionByProvider: { [instanceId]: previous },
+    };
+    const input = {
+      selectedProvider: driver,
+      selectedInstanceId: instanceId,
+      providers: [gateway],
+      draft,
+      settings: settingsWithProviderInstances(),
+      threadStarted: false,
+      projectModelSelection: null,
+      threadModelSelection: null,
+    };
+    expect(deriveEffectiveComposerModelState(input)).toEqual({
+      selectedModel: "gateway-flash[1m]",
+      modelOptions: null,
+    });
+    expect(
+      deriveEffectiveComposerModelState({
+        ...input,
+        draft: { ...draft, modelSelectionExplicit: true },
+      }).selectedModel,
+    ).toBe(previous.model);
+    expect(
+      deriveEffectiveComposerModelState({ ...input, projectModelSelection: previous })
+        .selectedModel,
+    ).toBe(previous.model);
+    expect(
+      deriveEffectiveComposerModelState({
+        ...input,
+        threadStarted: true,
+        threadModelSelection: createModelSelection(instanceId, "previous-gateway"),
+      }).selectedModel,
+    ).toBe("previous-gateway");
+  });
+
   it("falls back from an explicit draft with a missing model on a static catalog", () => {
     const instanceId = ProviderInstanceId.make("claudeAgent");
     const driver = ProviderDriverKind.make("claudeAgent");

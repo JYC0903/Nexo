@@ -813,6 +813,13 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
 
   const selectedEntry =
     selectedInstanceId === "favorites" ? undefined : entryByInstanceId.get(selectedInstanceId);
+  const gateway =
+    !isSearching && selectedEntry?.driverKind === "claudeAgent"
+      ? selectedEntry.snapshot.auth.endpoint
+      : undefined;
+  const gatewayModel = gateway
+    ? selectedEntry?.models.find((model) => model.isConfiguredDefault)?.slug
+    : undefined;
   const providerSetupEntries =
     !isSearching && canOpenProviderSetup
       ? instanceEntries.filter(
@@ -1247,6 +1254,19 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
                 );
               }}
             />
+            {gateway ? (
+              <div className="min-w-0 shrink-0 border-t border-border/70 px-3 py-2 text-xs text-muted-foreground">
+                <div className="truncate">{gateway}</div>
+                {gatewayModel ? (
+                  <div className="flex min-w-0 items-center gap-1.5">
+                    <span className="shrink-0">
+                      <T context="the default option in a list">Default</T>
+                    </span>
+                    <span className="truncate font-mono text-foreground">{gatewayModel}</span>
+                  </div>
+                ) : null}
+              </div>
+            ) : null}
             <ModelPickerProviderNotices
               setupEntries={providerSetupEntries}
               updateRequiredNotices={updateRequiredNotices}

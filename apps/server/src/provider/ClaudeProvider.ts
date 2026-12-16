@@ -78,6 +78,7 @@ import {
   resolveClaudeModelsForVersion,
   resolveClaudeUpdateRequiredModels,
   withUltracodeToggle,
+  withClaudeGatewayDefault,
 } from "./ClaudeModelCatalog.ts";
 
 const DEFAULT_CLAUDE_MODEL_CAPABILITIES: ModelCapabilities = createModelCapabilities({
@@ -327,18 +328,25 @@ export type ClaudeCapabilitiesProbe = {
   readonly effortCapSources?: ReadonlyArray<ClaudeEffortCapSource>;
   /** `ANTHROPIC_BASE_URL` in Claude Code's merged settings (or the launch --settings one when unavailable), so launch and managed settings rank as the CLI ranks them. */
   readonly settingsBaseUrl?: string;
+  readonly settingsModel?: string;
 };
 
-function claudeEffectiveBaseUrl(settings: { readonly effective?: unknown } | undefined) {
+function claudeEffectiveEnv(settings: { readonly effective?: unknown }) {
   const env =
     settings?.effective && typeof settings.effective === "object" && "env" in settings.effective
       ? settings.effective.env
       : undefined;
-  return env && typeof env === "object" && "ANTHROPIC_BASE_URL" in env
-    ? typeof env.ANTHROPIC_BASE_URL === "string"
-      ? env.ANTHROPIC_BASE_URL
-      : undefined
-    : undefined;
+  if (!env || typeof env !== "object") return {};
+  return {
+    ANTHROPIC_BASE_URL:
+      "ANTHROPIC_BASE_URL" in env && typeof env.ANTHROPIC_BASE_URL === "string"
+        ? env.ANTHROPIC_BASE_URL
+        : undefined,
+    ANTHROPIC_MODEL:
+      "ANTHROPIC_MODEL" in env && typeof env.ANTHROPIC_MODEL === "string"
+        ? env.ANTHROPIC_MODEL
+        : undefined,
+  };
 }
 
 // `getSettings` exists at runtime but is missing from the SDK's `Query` type, and older CLIs
@@ -503,10 +511,11 @@ const CLAUDE_LAUNCH_ARG_AUTH_ENV = [
   "ANTHROPIC_API_KEY",
   "ANTHROPIC_AUTH_TOKEN",
   "ANTHROPIC_BASE_URL",
+  "ANTHROPIC_MODEL",
 ] as const;
 
 /**
- * The API key, token, and endpoint of an inline, absolute, or `~/` --settings launch argument,
+ * The API key, token, endpoint and model of an inline, absolute, or `~/` --settings launch argument,
  * which chat applies. Nothing else is taken: hooks, helpers, and PATH-like env could run code or
  * change what the probe launches. A project-relative file is not machine-wide.
  */
@@ -617,7 +626,13 @@ const probeClaudeCapabilities = (
           }),
         });
         const init = await q.initializationResult();
-        return { q, init, graceMs, launchBaseUrl: launchAuthEnv.ANTHROPIC_BASE_URL };
+        return {
+          q,
+          init,
+          graceMs,
+          launchBaseUrl: launchAuthEnv.ANTHROPIC_BASE_URL,
+          launchModel: launchAuthEnv.ANTHROPIC_MODEL,
+        };
       },
       catch: (cause) => new ClaudeCapabilitiesProbeSdkError({ operation: "initialize", cause }),
     });
@@ -625,7 +640,7 @@ const probeClaudeCapabilities = (
     Effect.timeout(
       resolveProviderProbeTimeoutMs("claude", CAPABILITIES_PROBE_TIMEOUT_MS, environment),
     ),
-    Effect.flatMap(({ q, init, graceMs, launchBaseUrl }) =>
+    Effect.flatMap(({ q, init, graceMs, launchBaseUrl, launchModel }) =>
       Effect.gen(function* () {
         // Usage has its own deadline so a slow optional request cannot discard initialization.
         // Only the rate limits are read, so skip the local transcript scan that fills
@@ -666,7 +681,9 @@ const probeClaudeCapabilities = (
           settingsResult && Result.isSuccess(settingsResult) ? settingsResult.success : undefined;
         const effortCapSources = parseClaudeEffortCapSources(settings);
         // Without the CLI's merged settings, the launch endpoint still outranks user files and env.
-        const settingsBaseUrl = settings ? claudeEffectiveBaseUrl(settings) : launchBaseUrl;
+        const effectiveEnv = settings ? claudeEffectiveEnv(settings) : undefined;
+        const settingsBaseUrl = effectiveEnv?.ANTHROPIC_BASE_URL ?? launchBaseUrl;
+        const settingsModel = effectiveEnv?.ANTHROPIC_MODEL ?? launchModel;
         const account = init.account as
           | {
               readonly email?: string;
@@ -687,6 +704,7 @@ const probeClaudeCapabilities = (
           ...(usage ? { usage, usageCheckedAt } : {}),
           ...(effortCapSources ? { effortCapSources } : {}),
           ...(settingsBaseUrl === undefined ? {} : { settingsBaseUrl }),
+          ...(settingsModel === undefined ? {} : { settingsModel }),
         } satisfies ClaudeCapabilitiesProbe;
       }).pipe(
         Effect.tap(() =>
@@ -922,9 +940,13 @@ export const checkClaudeProviderStatus = Effect.fn("checkClaudeProviderStatus")(
   }
 
   // First-party account fields cannot verify custom endpoint credentials.
+  const fileEnv =
+    capabilities.settingsBaseUrl !== undefined && capabilities.settingsModel !== undefined
+      ? undefined
+      : yield* readClaudeSettingsEnv(claudeSettings, cwd, resolvedEnvironment);
   const baseUrl =
     capabilities.settingsBaseUrl ??
-    (yield* readClaudeSettingsEnv(claudeSettings, cwd, resolvedEnvironment)).ANTHROPIC_BASE_URL ??
+    fileEnv?.ANTHROPIC_BASE_URL ??
     resolvedEnvironment.ANTHROPIC_BASE_URL;
   const customApiEndpoint = customClaudeApiEndpointHost(baseUrl) !== undefined;
   const endpoint = customApiEndpoint ? URL.parse(baseUrl?.trim() ?? "")?.origin : undefined;
@@ -983,11 +1005,17 @@ export const checkClaudeProviderStatus = Effect.fn("checkClaudeProviderStatus")(
     parsedVersion
       ? yield* resolveResetCredits(parsedVersion)
       : undefined;
+  const configuredModel = nonEmptyProbeString(
+    capabilities.settingsModel ?? fileEnv?.ANTHROPIC_MODEL ?? resolvedEnvironment.ANTHROPIC_MODEL,
+  );
   const provider = buildServerProvider({
     presentation: CLAUDE_PRESENTATION,
     enabled: claudeSettings.enabled,
     checkedAt,
-    models,
+    models:
+      authMetadata?.type === "customEndpoint" && configuredModel
+        ? withClaudeGatewayDefault(models, configuredModel, capabilities.models)
+        : models,
     updateRequiredModels,
     slashCommands: dedupedSlashCommands,
     skills,

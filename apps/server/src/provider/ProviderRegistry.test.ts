@@ -3423,7 +3423,13 @@ it.layer(
         });
         yield* fileSystem.writeFileString(
           path.join(configDir, "settings.json"),
-          JSON.stringify({ env: { ANTHROPIC_BASE_URL: "https://hub.example.ts.net:8317" } }),
+          JSON.stringify({
+            env: {
+              ANTHROPIC_BASE_URL: "https://hub.example.ts.net:8317/anthropic?key=private",
+              ANTHROPIC_MODEL: "gateway-flash[1m]",
+              ANTHROPIC_AUTH_TOKEN: "synthetic-secret",
+            },
+          }),
         );
         const stateDir = yield* fileSystem.makeTempDirectoryScoped();
         yield* fileSystem.makeDirectory(path.join(stateDir, ".claude"));
@@ -3445,6 +3451,13 @@ it.layer(
         assert.strictEqual(status.auth.type, "customEndpoint");
         assert.strictEqual(status.auth.label, "Custom API endpoint");
         assert.strictEqual(status.auth.endpoint, "https://hub.example.ts.net:8317");
+        assert.deepStrictEqual(
+          status.models.filter((model) => model.isDefault).map((model) => model.slug),
+          ["gateway-flash[1m]"],
+        );
+        assert.strictEqual(status.models[0]?.isConfiguredDefault, true);
+        assert.notInclude(JSON.stringify(status), "synthetic-secret");
+        assert.notInclude(JSON.stringify(status), "key=private");
       }).pipe(
         Effect.provide(
           layerMockSpawner((args) => {

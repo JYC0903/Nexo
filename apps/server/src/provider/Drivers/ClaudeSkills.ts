@@ -793,6 +793,7 @@ const resolveClaudeConfigDirPath = Effect.fn("resolveClaudeConfigDirPath")(funct
 });
 
 const SettingsEnv = Schema.Struct({
+  ANTHROPIC_MODEL: Schema.optional(Schema.Unknown),
   ANTHROPIC_BASE_URL: Schema.optional(Schema.String),
   CLAUDE_CODE_ENTRYPOINT: Schema.optional(Schema.String),
   CLAUDE_CODE_PLUGIN_DIRS: Schema.optional(Schema.String),

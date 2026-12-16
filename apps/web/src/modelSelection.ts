@@ -80,8 +80,9 @@ function appendUnavailableDynamicModelSelection(
   provider: ProviderDriverKind,
   selectedModel: string | null | undefined,
   hiddenModels: ReadonlyArray<string>,
+  dynamic = hasRuntimeModelCatalog(provider),
 ): AppModelOption[] {
-  if (!hasRuntimeModelCatalog(provider)) return options;
+  if (!dynamic) return options;
   const slug = normalizeCustomModelSlug(selectedModel);
   if (!slug) return options;
   if (isRuntimeModelDefaultAlias(provider, slug)) return options;
@@ -205,6 +206,13 @@ function getAppModelOptions(
   );
 }
 
+function hasDynamicInstanceModels(entry: ProviderInstanceEntry): boolean {
+  return (
+    hasRuntimeModelCatalog(entry.driverKind) ||
+    (entry.driverKind === "claudeAgent" && !!entry.snapshot.auth.endpoint)
+  );
+}
+
 export function getAppModelOptionsForInstance(
   settings: UnifiedSettings,
   entry: ProviderInstanceEntry,
@@ -249,6 +257,7 @@ export function getAppModelOptionsForInstance(
     entry.driverKind,
     selectedModel,
     preferences.hiddenModels,
+    hasDynamicInstanceModels(entry),
   );
 }
 
@@ -292,7 +301,7 @@ export function resolveAppModelSelectionForInstance(
   if (resolvedSelection) {
     return resolvedSelection;
   }
-  if (resolutionOptions?.preserveUnavailableSelection && hasRuntimeModelCatalog(entry.driverKind)) {
+  if (resolutionOptions?.preserveUnavailableSelection && hasDynamicInstanceModels(entry)) {
     const unavailableSelection = normalizeCustomModelSlug(selectedModel);
     const hiddenModels = readInstanceModelPreferences(settings, entry.instanceId).hiddenModels;
     if (

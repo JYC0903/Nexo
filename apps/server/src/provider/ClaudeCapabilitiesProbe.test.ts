@@ -241,11 +241,14 @@ it.effect("keeps the launch --settings endpoint when Claude Code cannot report i
 
     const managed = yield* probeWith("claude-settings-managed", {
       getSettings: {
-        effective: { env: { ANTHROPIC_BASE_URL: "http://127.0.0.1:2" } },
+        effective: {
+          env: { ANTHROPIC_BASE_URL: "http://127.0.0.1:2", ANTHROPIC_MODEL: "managed-flash[1m]" },
+        },
         sources: [],
       },
     });
     assert.equal(managed.settingsBaseUrl, "http://127.0.0.1:2");
+    assert.equal(managed.settingsModel, "managed-flash[1m]");
     const rejected = yield* probeWith("claude-settings-rejected", {
       getSettingsError: "Unsupported control request subtype: get_settings",
     });

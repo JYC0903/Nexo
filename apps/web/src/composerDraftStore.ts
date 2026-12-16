@@ -1352,6 +1352,30 @@ export function deriveEffectiveComposerModelState(input: {
   const instanceSelection = selectedInstanceId
     ? draft?.modelSelectionByProvider?.[selectedInstanceId]
     : undefined;
+  // A new Claude draft can inherit yesterday's model from another chat. Only replace that
+  // seed, never a thread, a project default, or an explicit picker/trait selection.
+  if (
+    selectedInstanceId &&
+    input.selectedProvider === "claudeAgent" &&
+    !input.threadStarted &&
+    !input.threadModelSelection?.model &&
+    !input.projectModelSelection &&
+    !draft?.modelSelectionExplicit
+  ) {
+    const provider = input.providers.find((entry) => entry.instanceId === selectedInstanceId);
+    const configured =
+      provider?.auth.endpoint && provider.models.find((model) => model.isConfiguredDefault);
+    if (
+      configured &&
+      configured.slug !== instanceSelection?.model &&
+      (configured.isCustom ||
+        !input.settings.providerModelPreferences?.[selectedInstanceId]?.hiddenModels.includes(
+          configured.slug,
+        ))
+    ) {
+      return { selectedModel: configured.slug, modelOptions: null };
+    }
+  }
   const fallbackSource =
     requestedInstanceId &&
     selectedInstanceId &&

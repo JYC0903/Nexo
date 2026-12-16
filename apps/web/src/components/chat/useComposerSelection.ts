@@ -191,9 +191,17 @@ export function useComposerSelection(input: ComposerSelectionInput) {
       activeThread.modelSelection.instanceId;
     const shownSelection =
       draft?.modelSelectionByProvider[shownInstanceId] ?? activeThread.modelSelection;
+    // An inherited pick can differ from the gateway default displayed in a fresh draft.
+    const inheritedGatewayPick =
+      isLocalDraftThread &&
+      !draft?.modelSelectionExplicit &&
+      entry?.driver === "claudeAgent" &&
+      entry.auth.endpoint &&
+      entry.models.some((item) => item.isConfiguredDefault);
     if (
       !resolvedModel ||
-      (instanceId === shownInstanceId &&
+      (!inheritedGatewayPick &&
+        instanceId === shownInstanceId &&
         shownSelection.instanceId === instanceId &&
         shownSelection.model === resolvedModel)
     ) {

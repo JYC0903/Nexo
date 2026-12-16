@@ -66,7 +66,7 @@ describe("compileClaudeModelSelection", () => {
     ).toMatchObject({ effort: "high", promptEffort: "ultrathink" });
   });
 
-  it.each(["gateway-route"])(
+  it.each(["gateway-route", "gateway-flash[1m]"])(
     "keeps explicit effort and thinking for %s outside the local catalog",
     (model) => {
       for (const thinking of [true, false]) {

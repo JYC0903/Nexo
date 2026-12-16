@@ -250,6 +250,42 @@ export function claudeReportedModels(
   return { models, hasNonCatalogModels };
 }
 
+/** The SDK may report a gateway model only under a family alias, without its context suffix. */
+export function withClaudeGatewayDefault(
+  models: ReadonlyArray<ServerProviderModel>,
+  configured: string,
+  reported: ReadonlyArray<ClaudeModelInfo> | undefined,
+): ReadonlyArray<ServerProviderModel> {
+  const family = stripClaudeContextWindowSuffix(configured).toLowerCase();
+  const resolved = CLAUDE_CODE_FAMILY_ALIASES.has(family)
+    ? reported?.find((row) => row.value === family)?.resolvedModel?.trim()
+    : configured;
+  if (!resolved || resolved === "default" || CLAUDE_CODE_FAMILY_ALIASES.has(resolved))
+    return models;
+  const slug =
+    /\[1m\]$/i.test(configured) && !/\[1m\]$/i.test(resolved) ? resolved + "[1m]" : resolved;
+  if (
+    slug.length > 256 ||
+    !/^[a-zA-Z0-9][a-zA-Z0-9._:/@+-]*(?:\[1m\])?$/i.test(slug) ||
+    slug.includes("://")
+  )
+    return models;
+  const existing = models.find((model) => model.slug === slug);
+  const base = models.find((model) => model.slug === stripClaudeContextWindowSuffix(slug));
+  const model = existing ?? {
+    slug,
+    name: slug,
+    isCustom: false,
+    capabilities: base?.capabilities ?? EMPTY_CAPABILITIES,
+  };
+  return [
+    { ...model, isDefault: true, isConfiguredDefault: true },
+    ...models
+      .filter((row) => row.slug !== slug)
+      .map((row) => (row.isDefault ? { ...row, isDefault: false } : row)),
+  ];
+}
+
 export function resolveClaudeCatalogModel(
   catalog: ClaudeModelCatalog,
   slugOrAlias: string | null | undefined,
