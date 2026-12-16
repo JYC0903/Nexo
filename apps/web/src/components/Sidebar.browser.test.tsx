@@ -146,6 +146,11 @@ describe("sidebar header new thread", () => {
       </SidebarProvider>,
     );
 
+    if (scenario.mode === "boring") {
+      await expect
+        .element(screen.getByRole("button", { name: "New thread in active" }))
+        .toBeInTheDocument();
+    }
     await userEvent.click(screen.getByRole("button", { name: "New thread", exact: true }), {
       modifiers: scenario.shift ? ["Shift"] : [],
     });
