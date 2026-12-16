@@ -7429,7 +7429,7 @@
   "ae659281075cedc6": "Kein Computer verbunden",
   "3ad17519c118edf8": "Schalte ihn wieder ein oder verbinde einen anderen Computer.",
   "1fa714c0c7855545": "Deine Agenten laufen auf deinem Computer.",
-  "5ba39b13f1bfe4f5": "Deine Agenten laufen auf deinem Computer. Starte dort zuerst T3 Code.",
+  "92e785e6a5f52d1e": "Deine Agenten laufen auf deinem Computer. Starte dort zuerst Nexo.",
   "0e2f68b7c6915c72": "Umgebungen öffnen",
   "6b4bbecf3df324fa": "Anmeldung wiederholen",
   "83be7aade7ff6360": "Angemeldet",
@@ -10497,7 +10497,7 @@
   "0a390286be34ef82": "Wird gespeichert",
   "aa48b4d278b7fae5": "Wird im Eingabefeld bearbeitet",
   "49414ffb9aed57ab": "Aus der Warteschlange entfernen",
-  "de5c52c3f47ff209": "Von T3 Code gesendet",
+  "219b95d7a798ce5b": "Von Nexo gesendet",
   "ded43a280aed9f20": "Thread öffnen",
   "7635dd64bbbe10ec": "Automatisierung öffnen",
   "6f0e108a57a89d78": "Pull Requests nicht verfügbar",
@@ -13471,8 +13471,8 @@
   "41c978af6006ea19": "Weitere Agenten in der ACP Registry",
   "2e2db5059c528f47": "Durchsuchen",
   "53d6f3510e1d2505": "Bring deine Projekte mit",
-  "01c6bbc1f4d6794d": [
-    "T3 Code kann deinen ",
+  "d6411b8808916445": [
+    "Nexo kann deinen ",
     {
       "i": 1,
       "v": "v"
@@ -19998,7 +19998,7 @@
   "2cc1ee6977e4b43a": "Genehmige die App auf GitHub, um die Anmeldung abzuschließen.",
   "7979a498bb621ce5": "Ein deutlich höheres GitHub-API-Ratenlimit als ein persönliches Token oder gh login.",
   "f3884f4e29e50718": "Mit GitHub anmelden",
-  "edf393ff951b533a": "Willkommen bei T3 Code",
+  "43a88a6ee07083a7": "Willkommen bei Nexo",
   "f932a5c20cca3fa7": "Melde dich unten an, um T3 Code optimal zu nutzen",
   "4ce0ed431793c08c": "Mit Google anmelden",
   "ac1c9d60f51adb0b": "Mit E-Mail anmelden",
@@ -21540,7 +21540,7 @@
   "5d79960ab601b701": "Tastenkürzel wählen",
   "2fbd421139ce3c29": "Zurück",
   "c4828c33d09ed09c": "Vorwärts",
-  "18600b36873c0a35": "T3-Code-Startseite",
+  "b97d7def00ed9dd5": "Nexo-Startseite",
   "aba2fe3ecdb4e1ed": [
     [
       "count",

@@ -1,27 +1,20 @@
 {
   "fill": {
-    "solid": "display-p3:0.00000,0.00000,0.00000,1.00000"
+    "solid": "display-p3:0.07451,0.11765,0.23529,1.00000"
   },
   "groups": [
     {
       "layers": [
         {
+          "glass": false,
           "image-name": "text.svg",
-          "name": "Text",
+          "name": "Nexo",
           "position": {
-            "scale": 8.5,
+            "scale": 1,
             "translation-in-points": [0, 0]
           }
         }
-      ],
-      "shadow": {
-        "kind": "neutral",
-        "opacity": 0.5
-      },
-      "translucency": {
-        "enabled": true,
-        "value": 0.5
-      }
+      ]
     }
   ],
   "supported-platforms": {
