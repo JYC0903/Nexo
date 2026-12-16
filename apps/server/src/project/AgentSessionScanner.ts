@@ -283,7 +283,7 @@ interface RawCandidate {
   readonly transcripts: ReadonlyArray<{
     readonly filePath: string;
     readonly mtimeMs: number | null;
-    readonly projectRoots?: ReadonlyArray<string> | undefined;
+    readonly projectRoot?: string | undefined;
   }>;
 }
 
@@ -293,7 +293,7 @@ interface TranscriptCandidate {
   readonly providerInstanceId: ProviderInstanceId;
   readonly homePath: string;
   readonly identity: TranscriptIdentity;
-  readonly projectRoots?: ReadonlyArray<string> | undefined;
+  readonly projectRoot?: string | undefined;
 }
 
 interface MetadataReadBudget {
@@ -1732,17 +1732,19 @@ export const make = Effect.gen(function* () {
   const readCodexProjectRoots = Effect.fn("AgentSessionScanner.readCodexProjectRoots")(function* (
     homePath: string,
   ) {
-    const rootsByThread = new Map<string, Array<string>>();
+    const rootsByThread = new Map<string, string>();
     const databasePath = path.join(homePath, CODEX_STATE_DATABASE);
     return yield* Effect.try({
       try: () => {
         const database = new NodeSqlite.DatabaseSync(databasePath, { readOnly: true });
         try {
           database.exec("PRAGMA busy_timeout = 100");
+          // Moving a scratch chat can update only threads.cwd, leaving project_id unset.
+          // Prefer an assigned project root, even when the rollout still points at scratch.
           const rows = database
             .prepare(
-              `SELECT threads.id AS id, project_roots.path AS path
-               FROM threads JOIN project_roots ON project_roots.project_id = threads.project_id
+              `SELECT threads.id AS id, COALESCE(project_roots.path, threads.cwd) AS path
+               FROM threads LEFT JOIN project_roots ON project_roots.project_id = threads.project_id
                ORDER BY threads.rowid DESC, project_roots.position LIMIT ?`,
             )
             .all(MAX_CODEX_PROJECT_ROOT_ROWS);
@@ -1750,9 +1752,7 @@ export const make = Effect.gen(function* () {
             if (typeof id !== "string" || typeof root !== "string" || root.trim().length === 0) {
               continue;
             }
-            const roots = rootsByThread.get(id);
-            if (roots === undefined) rootsByThread.set(id, [root]);
-            else roots.push(root);
+            if (!rootsByThread.has(id)) rootsByThread.set(id, root);
           }
           return rootsByThread;
         } finally {
@@ -1760,19 +1760,16 @@ export const make = Effect.gen(function* () {
         }
       },
       catch: (cause) => new CodexStateReadError({ databasePath, cause }),
-    }).pipe(Effect.orElseSucceed((): ReadonlyMap<string, ReadonlyArray<string>> => new Map()));
+    }).pipe(Effect.orElseSucceed((): ReadonlyMap<string, string> => new Map()));
   });
 
   // Only chats left in a scratch folder, such as Codex's, take their project's root; T3's own stay excluded.
-  const projectCwd = Effect.fnUntraced(function* (
-    cwd: string,
-    projectRoots: ReadonlyArray<string> | undefined,
-  ) {
-    if (projectRoots === undefined) return cwd;
+  const projectCwd = Effect.fnUntraced(function* (cwd: string, projectRoot: string | undefined) {
+    if (projectRoot === undefined || projectRoot === cwd) return cwd;
     const resolved = path.resolve(expandHomePath(cwd, homeDir));
     if (!isScratchPath(resolved) || isT3OwnedPath(resolved)) return cwd;
     const realCwd = yield* realPathOf(resolved);
-    return isT3OwnedPath(realCwd, realT3Dirs) ? cwd : projectRoots[0]!;
+    return isT3OwnedPath(realCwd, realT3Dirs) ? cwd : projectRoot;
   });
 
   const discoverCodexTranscripts = Effect.fn("AgentSessionScanner.discoverCodexTranscripts")(
@@ -1845,8 +1842,8 @@ export const make = Effect.gen(function* () {
       return {
         transcripts: transcripts.map((transcript) => {
           const threadId = CODEX_ROLLOUT_ID_PATTERN.exec(transcript.filePath)?.[1];
-          const roots = threadId === undefined ? undefined : projectRoots.get(threadId);
-          return roots === undefined ? transcript : { ...transcript, projectRoots: roots };
+          const projectRoot = threadId === undefined ? undefined : projectRoots.get(threadId);
+          return projectRoot === undefined ? transcript : { ...transcript, projectRoot };
         }),
         truncated,
         operationsUsed: operationBudget - operationsRemaining,
@@ -1942,7 +1939,7 @@ export const make = Effect.gen(function* () {
             sameTranscriptIdentity(imported.source, transcript.identity),
         )?.cwd ?? (yield* readCwd(source, transcript, budget));
       if (rolloutCwd === null || rolloutCwd === false) continue;
-      const cwd = yield* projectCwd(rolloutCwd, transcript.projectRoots);
+      const cwd = yield* projectCwd(rolloutCwd, transcript.projectRoot);
       const key = `${transcript.providerInstanceId}\0${cwd}`;
       const existing = byOwnerAndCwd.get(key);
       if (existing) {
@@ -2567,7 +2564,7 @@ export const make = Effect.gen(function* () {
             return Option.some<AgentSessionRecentThread>({ _tag: "Skipped" });
           }
           const expandedCwd = expandHomePath(
-            yield* projectCwd(snapshot.cwd.value, transcript.projectRoots),
+            yield* projectCwd(snapshot.cwd.value, transcript.projectRoot),
             homeDir,
           );
           if (!path.isAbsolute(expandedCwd) || !(yield* belongsToRoot(path.resolve(expandedCwd)))) {

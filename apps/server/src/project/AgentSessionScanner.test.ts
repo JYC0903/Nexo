@@ -1365,6 +1365,12 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
             cwd: scratchDir,
             message: "Rewound with no project",
           },
+          {
+            id: "019a5f00-0000-7000-8000-00000000000e",
+            cwd: scratchDir,
+            currentCwd: projectDir,
+            message: "Moved by changing cwd only",
+          },
         ];
         const rolloutPaths: Array<string> = [];
         for (const [index, chat] of chats.entries()) {
@@ -1428,7 +1434,12 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
             db.prepare("INSERT INTO project_roots VALUES (?, 0, ?)").run(projectId, projectDir);
             const insertThread = db.prepare("INSERT INTO threads VALUES (?, ?, ?, ?)");
             for (const [index, chat] of chats.entries()) {
-              insertThread.run(chat.id, rolloutPaths[index]!, chat.cwd, projectId);
+              insertThread.run(
+                chat.id,
+                rolloutPaths[index]!,
+                chat.currentCwd ?? chat.cwd,
+                chat.currentCwd ? null : projectId,
+              );
             }
           } finally {
             db.close();
@@ -1441,6 +1452,7 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
           workspaceRoot: projectDir,
         }).pipe(Effect.provideService(HostProcess.HomeDirectory, homeDir));
         expect(threads.map((thread) => thread.title).toSorted()).toEqual([
+          "Moved by changing cwd only",
           "Rewound with no project",
           "Started in the project",
           "Started with no project",
@@ -1454,7 +1466,7 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
             .map(({ path, threadCount }) => ({ path, threadCount }))
             .toSorted((left, right) => left.path.localeCompare(right.path)),
         ).toEqual([
-          { path: projectDir, threadCount: 3 },
+          { path: projectDir, threadCount: 4 },
           { path: otherDir, threadCount: 1 },
         ]);
       }),
