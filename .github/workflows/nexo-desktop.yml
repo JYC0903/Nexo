@@ -1,0 +1,128 @@
+name: Nexo Desktop
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*.*.*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nexo-desktop-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref == 'refs/heads/main' }}
+
+jobs:
+  package:
+    name: ${{ matrix.name }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: macOS · Apple Silicon
+            os: macos-15
+            arch: arm64
+            ext: dmg
+          - name: Windows · x64
+            os: windows-2025
+            arch: x64
+            ext: exe
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 55
+    env:
+      T3CODE_WEB_SOURCEMAP: "false"
+      NODE_OPTIONS: --max-old-space-size=6144
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            /*
+            !/.repos/
+          sparse-checkout-cone-mode: false
+
+      - uses: voidzero-dev/setup-vp@250f29ce396baf5e8f24498e17c0dfdebabc26eb # v1.15.0
+        with:
+          node-version-file: package.json
+          run-install: false
+          cache: false
+
+      # The macOS app bundles the official Node binary and its adjacent LICENSE.
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        if: runner.os == 'macOS'
+        with:
+          node-version-file: package.json
+          architecture: arm64
+          package-manager-cache: false
+
+      - name: Install locked desktop dependencies
+        run: >-
+          vp install --frozen-lockfile --filter=@t3tools/monorepo
+          --filter=t3... --filter=@t3tools/web...
+          --filter=@t3tools/desktop... --filter=@t3tools/scripts...
+
+      - name: Check runtime and align the build version
+        id: version
+        shell: bash
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: |
+          set -euo pipefail
+          node -e 'if (process.arch !== process.env.ARCH || process.versions.node !== require("./package.json").engines.node) throw Error("Unexpected Node runtime")'
+          version=$(node -p 'require("./apps/desktop/package.json").version')
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
+            [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo 'Expected vX.Y.Z'; exit 1; }
+            version=${GITHUB_REF_NAME#v}
+          fi
+          node scripts/update-release-package-versions.ts "$version"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - name: Build and verify Apple Silicon DMG
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -m venv "$RUNNER_TEMP/dmg"
+          source "$RUNNER_TEMP/dmg/bin/activate"
+          python -m pip install dmgbuild==1.6.7
+          bash packaging/macos/build.sh
+
+      - name: Build Windows x64 resource monitor
+        if: runner.os == 'Windows'
+        run: cargo build --locked --release --manifest-path native/resource-monitor/Cargo.toml --target x86_64-pc-windows-msvc
+
+      - name: Build Windows x64 NSIS installer
+        if: runner.os == 'Windows'
+        env:
+          T3CODE_DESKTOP_REUSE_RESOURCE_MONITOR: "true"
+          T3CODE_DESKTOP_VERSION: ${{ steps.version.outputs.version }}
+        run: node scripts/build-desktop-artifact.ts --platform win --target nsis --arch x64 --verbose
+
+      - name: Check installer and generate SHA-256
+        shell: bash
+        env:
+          FILE: Nexo-${{ steps.version.outputs.version }}-${{ matrix.arch }}.${{ matrix.ext }}
+        run: |
+          set -euo pipefail
+          cd release
+          test -s "$FILE"
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            # NSIS can use a 32-bit bootstrapper even for an x64 payload.
+            node -e 'const b = require("node:fs").readFileSync(process.env.FILE); if (b.readUInt16LE(0) !== 0x5a4d || b.readUInt32LE(b.readUInt32LE(0x3c)) !== 0x4550) throw Error("Invalid installer")'
+            sha256sum "$FILE" > "$FILE.sha256"
+          else
+            shasum -a 256 "$FILE" > "$FILE.sha256"
+          fi
+          cat "$FILE.sha256" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload installer and checksum
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: Nexo-${{ steps.version.outputs.version }}-${{ matrix.arch }}-${{ matrix.ext }}
+          path: |
+            release/Nexo-${{ steps.version.outputs.version }}-${{ matrix.arch }}.${{ matrix.ext }}
+            release/Nexo-${{ steps.version.outputs.version }}-${{ matrix.arch }}.${{ matrix.ext }}.sha256
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7

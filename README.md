@@ -23,15 +23,24 @@ Nexo 是一个以项目和对话为中心的开源多 Agent 客户端。你可�
 先按[开发环境说明](docs/operations/00_development.md)安装 Vite+，然后在终端运行以下命令。
 
 ```sh
-git clone https://gitee.com/jingyuanchao/nexo.git
-cd nexo
+git clone https://github.com/JYC0903/Nexo.git
+cd Nexo
 vp i
 vp run dev --no-seed
 ```
 
 打开终端输出的配对链接。首次体验可选择 `Replay (dev)`，用录制的响应试用对话流程，无需调用付费模型。使用真实 Agent 时，需在本机安装相应的 CLI 并完成授权。
 
-**macOS 测试版**支持 Apple Silicon 和 macOS 14 及以上版本。可按[打包说明](packaging/macos/README.md)在本机构建 DMG。当前测试包仅做本地签名，尚未公证。升级前请等运行中的任务结束，再完全退出旧版。
+## 桌面安装包
+
+打开 [GitHub Actions → Nexo Desktop](https://github.com/JYC0903/Nexo/actions/workflows/nexo-desktop.yml)，选择成功的构建，在 **Artifacts** 中下载对应的压缩包。解压后包含安装包及 SHA-256 校验文件。升级前先等任务结束并完全退出旧版。
+
+| 系统                                | 安装包                | 说明                                                                 |
+| ----------------------------------- | --------------------- | -------------------------------------------------------------------- |
+| macOS 14+ · Apple Silicon（M 系列） | `Nexo-版本-arm64.dmg` | 本地签名，未经公证；可[在 Mac 上自行构建](packaging/macos/README.md) |
+| Windows · x64                       | `Nexo-版本-x64.exe`   | NSIS 安装程序，未做代码签名，不带 WSL 运行时                         |
+
+推送到 `main`、推送 `vX.Y.Z` 标签或在 Actions 手动运行均可打包。测试构建保留 7 天，不会自动发布正式版本。详见[打包与验证说明](docs/nexo/PACKAGING.md)。
 
 ## 从办公室到家里继续工作
 
