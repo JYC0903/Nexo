@@ -12,6 +12,14 @@ for size in 16 32 128 256 512; do
   done
 done
 iconutil -c icns "$ic" -o "$stage/Nexo.app/Contents/Resources/Nexo.icns"
-bg=apps/desktop/resources/dmg/dmg-background-latest.svg
-sips -s format png -z 432 640 "$bg" --out "$stage/installer.png" >/dev/null
-sips -s format png -z 864 1280 "$bg" --out "$stage/installer@2x.png" >/dev/null
+# SVG support in sips varies by macOS version. Use the same pinned renderer as the icon exporter.
+node --input-type=module - "$stage" <<'NODE'
+import { createRequire } from "node:module";
+import path from "node:path";
+const sharp = createRequire(path.resolve("scripts/package.json"))("sharp");
+const background = "apps/desktop/resources/dmg/dmg-background-latest.svg";
+for (const scale of [1, 2]) {
+  const name = scale === 1 ? "installer.png" : "installer@2x.png";
+  await sharp(background).resize(640 * scale, 432 * scale).png().toFile(path.join(process.argv[2], name));
+}
+NODE

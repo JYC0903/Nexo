@@ -16,7 +16,11 @@ resources = contents / 'Resources'
 runtime = resources / 'runtime'
 server = runtime / 'server'
 modules = runtime / 'node_modules'
-node = Path(shutil.which('node')).resolve()
+# Use the actual distribution even when pnpm or a version manager puts a shim on PATH.
+node = Path(subprocess.check_output(['node', '-p', 'process.execPath'], text=True).strip()).resolve()
+node_license = node.parents[1] / 'LICENSE'
+if not node_license.is_file() or 'Node.js contributors' not in node_license.read_text():
+    raise RuntimeError('Use the official Node.js distribution with its matching LICENSE: ' + str(node))
 version = json.loads(Path('apps/desktop/package.json').read_text())['version']
 assert subprocess.check_output([node, '-p', 'process.arch']).strip() == b'arm64'
 assert subprocess.check_output([node, '-p', 'process.versions.node']).decode().strip() == json.loads(Path('package.json').read_text())['engines']['node']
@@ -25,7 +29,7 @@ app.mkdir(parents=True, exist_ok=False)
 (runtime / 'bin').mkdir(parents=True)
 server.mkdir()
 shutil.copy(node, runtime / 'bin/node')
-shutil.copy(node.parents[1] / 'LICENSE', resources / 'Node-LICENSE.txt')
+shutil.copy(node_license, resources / 'Node-LICENSE.txt')
 shutil.copy('LICENSE', resources / 'LICENSE.txt')
 shutil.copytree('third-party-licenses', resources / 'third-party-licenses')
 (resources / 'NOTICE.txt').write_text('Nexo 是基于 T3 Code 源码的非官方独立项目，与 T3 Tools, Inc. 无隶属关系，未获其背书，也不由其维护。\n')
