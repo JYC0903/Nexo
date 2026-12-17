@@ -38,37 +38,42 @@ function OssSyncPanel({ environmentId }: { environmentId: EnvironmentId }) {
   const [notice, setNotice] = useState<{ error: boolean; message: string } | null>(null);
   const request = useRef(0);
 
-  const run = useStableCallback(async (input: OssSyncInput) => {
-    const ticket = ++request.current;
-    setPending(input.type);
-    setNotice(null);
-    const result = await command({ environmentId, input });
-    if (ticket !== request.current) return null;
-    setPending(null);
-    if (result._tag === "Failure") {
-      const error = squashAtomCommandFailure(result);
-      const reason = error && typeof error === "object" && "reason" in error ? error.reason : null;
-      setNotice({ error: true, message: syncFailure(reason, gt) });
-      return null;
-    }
-    const data = result.value;
-    if (input.type === "test") {
-      setNotice({
-        error: false,
-        message: gt`OSS can list this prefix. Writing and decryption have not been tested.`,
-      });
+  const run = useStableCallback(
+    async (input: OssSyncInput, onItemError?: (message: string) => void) => {
+      const ticket = ++request.current;
+      setPending(input.type);
+      setNotice(null);
+      const result = await command({ environmentId, input });
+      if (ticket !== request.current) return null;
+      setPending(null);
+      if (result._tag === "Failure") {
+        const error = squashAtomCommandFailure(result);
+        const reason =
+          error && typeof error === "object" && "reason" in error ? error.reason : null;
+        const message = syncFailure(reason, gt);
+        if (onItemError) onItemError(message);
+        else setNotice({ error: true, message });
+        return null;
+      }
+      const data = result.value;
+      if (input.type === "test") {
+        setNotice({
+          error: false,
+          message: gt`OSS can list this prefix. Writing and decryption have not been tested.`,
+        });
+        return data;
+      }
+      const reset = input.type === "save" || input.type === "clear";
+      setSnapshot((previous) => ({
+        ...data,
+        cloud: reset ? null : (data.cloud ?? previous?.cloud ?? null),
+      }));
+      if (reset) setEditing(false);
+      const message = syncMessage(data.result, gt);
+      if (!onItemError && message) setNotice({ error: false, message });
       return data;
-    }
-    const reset = input.type === "save" || input.type === "clear";
-    setSnapshot((previous) => ({
-      ...data,
-      cloud: reset ? null : (data.cloud ?? previous?.cloud ?? null),
-    }));
-    if (reset) setEditing(false);
-    const message = syncMessage(data.result, gt);
-    if (message) setNotice({ error: false, message });
-    return data;
-  });
+    },
+  );
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- read redacted local status once, never contact OSS on mount
   useEffect(() => {

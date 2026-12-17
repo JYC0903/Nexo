@@ -51,4 +51,7 @@ export function syncMessage(result: OssSyncSnapshot["result"], gt: ReturnType<ty
   }
 }
 
-export type RunOssSync = (input: OssSyncInput) => Promise<OssSyncSnapshot | null>;
+export type RunOssSync = (
+  input: OssSyncInput,
+  onItemError?: (message: string) => void,
+) => Promise<OssSyncSnapshot | null>;

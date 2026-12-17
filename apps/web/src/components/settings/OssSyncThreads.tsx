@@ -1,11 +1,11 @@
 import { useAtomValue } from "@effect/atom-react";
-import { filterSearchableThreads } from "@t3tools/client-runtime/state/thread-search";
 import type {
   EnvironmentId,
   OssSyncInput,
   OssSyncSnapshot,
   OssSyncTarget,
   ProjectId,
+  ThreadId,
 } from "@t3tools/contracts";
 import { useGT } from "gt-react";
 import { useState } from "react";
@@ -15,7 +15,7 @@ import { useClientSettings } from "~/hooks/useSettings";
 import { formatBytes } from "~/lib/formatBytes";
 import { useProjects, useQuietThreadShells } from "~/state/entities";
 import { ossSync } from "~/state/ossSync";
-import { useThreadSearch } from "~/state/queries";
+import { useOlderSettledShelf, useOlderSettledShelfGrowth } from "~/state/olderSettledShelf";
 import { formatDateTimeTimestamp } from "~/timestampFormat";
 
 import { Button } from "../ui/button";
@@ -25,6 +25,7 @@ import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../
 import { Switch } from "../ui/switch";
 import { Textarea } from "../ui/textarea";
 import { syncFailure, type RunOssSync } from "./OssSync.logic";
+import { OssSyncLocal } from "./OssSyncLocal";
 import { SettingsRow, SettingsSection } from "./settingsLayout";
 
 const PATH_EXAMPLE = "reports\noutput/report.pdf";
@@ -66,14 +67,15 @@ export function OssSyncThreads({
   const [selection, setSelection] = useState<Selection | null>(null);
   const project = projects.find((item) => item.id === projectId);
   const busy = pending !== null;
-  const search = useThreadSearch(
-    [environmentId],
-    !fromCloud && project && !selection ? query : "",
-    {
-      titlesOnly: true,
-      projectIdsByEnvironment: project ? { [environmentId]: [project.id] } : {},
-    },
-  );
+  const [checked, setChecked] = useState<ReadonlySet<ThreadId>>(new Set());
+  // A project selection must include older settled conversations, not only the sidebar's first page.
+  const shelf = useOlderSettledShelf({
+    scopes: [{ environmentId, projectIds: null }],
+    expanded: true,
+    visibleCount: Number.POSITIVE_INFINITY,
+  });
+  useOlderSettledShelfGrowth(shelf, threads);
+  const loadingHistory = shelf.environments.get(environmentId)?.pages.frontier != null;
 
   async function unlink(syncId: string) {
     if (
@@ -101,7 +103,10 @@ export function OssSyncThreads({
         run={run}
         pending={pending}
         onCancel={() => select(null)}
-        onDone={() => setSelection(null)}
+        onDone={() => {
+          setSelection(null);
+          if (selection.target.threadId && !selection.target.syncId) setChecked(new Set());
+        }}
       />
     );
   }
@@ -109,16 +114,161 @@ export function OssSyncThreads({
   const matches = (title: string) => title.toLowerCase().includes(query.trim().toLowerCase());
   const linkedThreads = new Set(bindings.map((item) => item.threadId));
   const linkedCloud = new Set(bindings.map((item) => item.syncId));
-  const options = fromCloud
-    ? (cloud ?? []).filter((item) => !linkedCloud.has(item.syncId) && matches(item.title))
-    : filterSearchableThreads(threads).filter(
-        (thread) =>
-          thread.projectId === project?.id &&
-          !linkedThreads.has(thread.id) &&
-          matches(thread.title),
-      );
+  const options = (cloud ?? []).filter(
+    (item) => !linkedCloud.has(item.syncId) && matches(item.title),
+  );
   return (
     <>
+      <SettingsSection
+        title={gt`Sync threads`}
+        description={
+          fromCloud
+            ? gt`Choose a local project for the cloud thread.`
+            : gt`Select a project to include all its available threads, or pick individual threads. Code stays in Git.`
+        }
+      >
+        {projects.length ? (
+          <div className="space-y-3 p-4">
+            <div className="flex flex-wrap gap-2">
+              <Button
+                size="sm"
+                variant={fromCloud ? "outline" : "secondary"}
+                aria-pressed={!fromCloud}
+                disabled={busy}
+                onClick={() => {
+                  setFromCloud(false);
+                  setQuery("");
+                  onReset();
+                }}
+              >{gt`Local threads`}</Button>
+              <Button
+                size="sm"
+                variant={fromCloud ? "secondary" : "outline"}
+                aria-pressed={fromCloud}
+                disabled={busy}
+                onClick={() => {
+                  setFromCloud(true);
+                  setQuery("");
+                  void run({ type: "list" });
+                }}
+              >
+                {pending === "list"
+                  ? gt`Loading…`
+                  : fromCloud
+                    ? gt`Refresh cloud threads`
+                    : gt`Cloud threads`}
+              </Button>
+            </div>
+
+            {fromCloud ? (
+              <>
+                <Select<ProjectId>
+                  value={project?.id ?? null}
+                  disabled={busy}
+                  onValueChange={(next) => {
+                    setProjectId(next);
+                    setQuery("");
+                    onReset();
+                  }}
+                >
+                  <SelectTrigger aria-label={gt`Local project`} className="w-full">
+                    <SelectValue placeholder={gt`Choose a local project`}>
+                      {project?.title}
+                    </SelectValue>
+                  </SelectTrigger>
+                  <SelectPopup alignItemWithTrigger={false}>
+                    {projects.map((item) => (
+                      <SelectItem key={item.id} value={item.id}>
+                        <span className="block truncate">
+                          {item.title} · {item.workspaceRoot}
+                        </span>
+                      </SelectItem>
+                    ))}
+                  </SelectPopup>
+                </Select>
+                {project ? (
+                  <>
+                    <p className="text-xs wrap-anywhere text-muted-foreground" dir="auto">
+                      {project.workspaceRoot}
+                    </p>
+                    {cloud !== null && (
+                      <Command
+                        mode="none"
+                        value={query}
+                        onValueChange={setQuery}
+                        aria-label={gt`Choose a thread`}
+                      >
+                        <CommandInput placeholder={gt`Search threads`} disabled={busy} />
+                        <CommandList className="max-h-60 overflow-y-auto">
+                          {options.length === 0 ? (
+                            <p role="status" className="p-3 text-sm text-muted-foreground">
+                              {gt`No matching unlinked threads.`}
+                            </p>
+                          ) : (
+                            options.map((item) => {
+                              const title = item.title || gt`Untitled thread`;
+                              const id = item.syncId;
+                              const updated = formatDateTimeTimestamp(
+                                item.updatedAt,
+                                timestampFormat,
+                              );
+                              const counts = gt`Messages ${{ messages: item.messages }} · Files ${{ files: item.files }}`;
+                              return (
+                                <CommandItem
+                                  key={id}
+                                  value={id}
+                                  disabled={busy}
+                                  onClick={() =>
+                                    select({
+                                      title,
+                                      target: {
+                                        projectId: project.id,
+                                        syncId: item.syncId,
+                                        memory: false,
+                                        directories: [],
+                                        auto: false,
+                                      },
+                                    })
+                                  }
+                                >
+                                  <PickerRowContent
+                                    title={
+                                      <span dir="auto" className="truncate">
+                                        {title}
+                                      </span>
+                                    }
+                                    description={[updated, counts].filter(Boolean).join(" · ")}
+                                  />
+                                </CommandItem>
+                              );
+                            })
+                          )}
+                        </CommandList>
+                      </Command>
+                    )}
+                  </>
+                ) : null}
+              </>
+            ) : (
+              <OssSyncLocal
+                projects={projects}
+                threads={threads}
+                linked={linkedThreads}
+                checked={checked}
+                onCheck={setChecked}
+                onOptions={(title, target) => select({ title, target })}
+                run={run}
+                pending={pending}
+                loading={loadingHistory}
+                retry={shelf.failed ? shelf.retry : null}
+                onReset={onReset}
+              />
+            )}
+          </div>
+        ) : (
+          <p className="p-4 text-sm text-muted-foreground">{gt`Add a local project first.`}</p>
+        )}
+      </SettingsSection>
       <SettingsSection
         title={gt`Linked threads`}
         headerAction={
@@ -181,135 +331,6 @@ export function OssSyncThreads({
               </div>
             );
           })
-        )}
-      </SettingsSection>
-      <SettingsSection
-        title={gt`Sync a thread`}
-        description={gt`Choose a local project, then upload a local thread or import a cloud thread into this project. Code stays in Git.`}
-      >
-        {projects.length ? (
-          <div className="space-y-3 p-4">
-            <Select<ProjectId>
-              value={project?.id ?? null}
-              disabled={busy}
-              onValueChange={(next) => {
-                setProjectId(next);
-                setQuery("");
-                onReset();
-              }}
-            >
-              <SelectTrigger aria-label={gt`Local project`} className="w-full">
-                <SelectValue placeholder={gt`Choose a local project`}>{project?.title}</SelectValue>
-              </SelectTrigger>
-              <SelectPopup alignItemWithTrigger={false}>
-                {projects.map((item) => (
-                  <SelectItem key={item.id} value={item.id}>
-                    <span className="block truncate">
-                      {item.title} · {item.workspaceRoot}
-                    </span>
-                  </SelectItem>
-                ))}
-              </SelectPopup>
-            </Select>
-            {project ? (
-              <>
-                <p className="text-xs wrap-anywhere text-muted-foreground" dir="auto">
-                  {project.workspaceRoot}
-                </p>
-                <div className="flex flex-wrap gap-2">
-                  <Button
-                    size="sm"
-                    variant={fromCloud ? "outline" : "secondary"}
-                    aria-pressed={!fromCloud}
-                    disabled={busy}
-                    onClick={() => {
-                      setFromCloud(false);
-                      setQuery("");
-                      onReset();
-                    }}
-                  >{gt`Local threads`}</Button>
-                  <Button
-                    size="sm"
-                    variant={fromCloud ? "secondary" : "outline"}
-                    aria-pressed={fromCloud}
-                    disabled={busy}
-                    onClick={() => {
-                      setFromCloud(true);
-                      setQuery("");
-                      void run({ type: "list" });
-                    }}
-                  >
-                    {pending === "list"
-                      ? gt`Loading…`
-                      : fromCloud
-                        ? gt`Refresh cloud threads`
-                        : gt`Cloud threads`}
-                  </Button>
-                </div>
-                {(!fromCloud || cloud !== null) && (
-                  <Command
-                    mode="none"
-                    value={query}
-                    onValueChange={setQuery}
-                    aria-label={gt`Choose a thread`}
-                  >
-                    <CommandInput placeholder={gt`Search threads`} disabled={busy} />
-                    <CommandList className="max-h-60 overflow-y-auto">
-                      {options.length === 0 ? (
-                        <p role="status" className="p-3 text-sm text-muted-foreground">
-                          {!fromCloud && search.isPending
-                            ? gt`Searching…`
-                            : !fromCloud && search.failed
-                              ? gt`Search failed`
-                              : gt`No matching unlinked threads.`}
-                        </p>
-                      ) : (
-                        options.map((item) => {
-                          const remote = "syncId" in item;
-                          const title = item.title || gt`Untitled thread`;
-                          const id = remote ? item.syncId : item.id;
-                          const updated = formatDateTimeTimestamp(item.updatedAt, timestampFormat);
-                          const counts = remote
-                            ? gt`Messages ${{ messages: item.messages }} · Files ${{ files: item.files }}`
-                            : null;
-                          return (
-                            <CommandItem
-                              key={id}
-                              value={id}
-                              disabled={busy}
-                              onClick={() =>
-                                select({
-                                  title,
-                                  target: {
-                                    projectId: project.id,
-                                    ...(remote ? { syncId: item.syncId } : { threadId: item.id }),
-                                    memory: false,
-                                    directories: [],
-                                    auto: false,
-                                  },
-                                })
-                              }
-                            >
-                              <PickerRowContent
-                                title={
-                                  <span dir="auto" className="truncate">
-                                    {title}
-                                  </span>
-                                }
-                                description={[updated, counts].filter(Boolean).join(" · ")}
-                              />
-                            </CommandItem>
-                          );
-                        })
-                      )}
-                    </CommandList>
-                  </Command>
-                )}
-              </>
-            ) : null}
-          </div>
-        ) : (
-          <p className="p-4 text-sm text-muted-foreground">{gt`Add a local project first.`}</p>
         )}
       </SettingsSection>
     </>
