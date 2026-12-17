@@ -82,6 +82,25 @@ describe("searchSettings", () => {
     }
   });
 
+  it("gates cross-device sync in both navigation and search on local RPC permission", () => {
+    for (const canSync of [false, true]) {
+      const navPaths = settingsNavGroups(false, false, canSync).flatMap((group) => group.paths);
+      const items = filterAvailableSettingsSearchItems({
+        hasCloudPublicConfig: false,
+        hasEnvironment: true,
+        hasProviderSettingsEnvironment: true,
+        canManageLocalBackend: false,
+        isWslSettingsRowVisible: false,
+        hasThreadAutoSettlement: false,
+        canSync,
+      });
+      expect(navPaths.includes("/settings/sync")).toBe(canSync);
+      expect(searchSettings("OSS", items).some((item) => item.to === "/settings/sync")).toBe(
+        canSync,
+      );
+    }
+  });
+
   it("shows the Tools page in nav and search only when an environment has the Labs MCP gateway on", () => {
     for (const enabled of [false, true]) {
       const navPaths = settingsNavGroups(false, enabled).flatMap((group) => group.paths);

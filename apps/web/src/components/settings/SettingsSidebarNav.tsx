@@ -10,6 +10,7 @@ import {
 import { flushSync } from "react-dom";
 import {
   CircleAlertIcon,
+  CloudIcon,
   ArchiveIcon,
   FlaskConicalIcon,
   BotIcon,
@@ -120,6 +121,7 @@ const SETTINGS_SECTION_ICONS: Readonly<
   "/settings/worktrees": FolderTreeIcon,
   "/settings/connections": ServerIcon,
   "/settings/access": ShieldCheckIcon,
+  "/settings/sync": CloudIcon,
   "/settings/secrets": KeyRoundIcon,
   "/settings/maintenance": WrenchIcon,
   "/settings/labs": FlaskConicalIcon,
@@ -163,6 +165,7 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
   const navGroups = settingsNavGroups(
     useHasSecretProvidersEnvironment(),
     useHasMcpGatewayEnvironment(),
+    searchableItems.some((item) => item.to === "/settings/sync"),
   );
   const results = searchSettings(query, searchableItems, m);
   const isSearching = query.trim().length > 0;

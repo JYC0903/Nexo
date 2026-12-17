@@ -38,6 +38,7 @@ export type SettingsPath =
   | "/settings/worktrees"
   | "/settings/connections"
   | "/settings/access"
+  | "/settings/sync"
   | "/settings/secrets"
   | "/settings/maintenance"
   | "/settings/labs"
@@ -98,6 +99,7 @@ export interface SettingsSearchAvailability {
   /** An environment without a provider allow-list, which hides text generators. */
   readonly hasTextGeneratorsEnvironment?: boolean;
   readonly hasPrimaryEnvironment?: boolean;
+  readonly canSync?: boolean;
   readonly hasSecretProvidersEnvironment?: boolean;
   readonly hasMcpGatewayEnvironment?: boolean;
 }
@@ -123,6 +125,7 @@ export const SETTINGS_SECTION_LABELS: Readonly<Record<SettingsPath, string>> = {
   "/settings/worktrees": msg("Worktrees"),
   "/settings/connections": msg("Environments"),
   "/settings/access": msg("Sharing & access"),
+  "/settings/sync": msg("Cross-device sync"),
   "/settings/secrets": msg("Secrets"),
   "/settings/maintenance": msg("Maintenance"),
   "/settings/labs": msg("Labs"),
@@ -178,7 +181,7 @@ const ALL_SETTINGS_NAV_GROUPS: ReadonlyArray<SettingsNavGroup> = [
   },
   {
     heading: msg("Connections"),
-    paths: ["/settings/connections", "/settings/access", "/settings/secrets"],
+    paths: ["/settings/connections", "/settings/access", "/settings/sync", "/settings/secrets"],
   },
   {
     heading: msg("More"),
@@ -194,8 +197,9 @@ const ALL_SETTINGS_NAV_GROUPS: ReadonlyArray<SettingsNavGroup> = [
 export function settingsNavGroups(
   hasSecretProvidersEnvironment: boolean,
   hasMcpGatewayEnvironment: boolean,
+  canSync = false,
 ) {
-  return NAV_GROUPS_BY_AVAILABILITY[
+  return (canSync ? NAV_GROUPS_WITH_SYNC : NAV_GROUPS_WITHOUT_SYNC)[
     `${hasSecretProvidersEnvironment ? 1 : 0}${hasMcpGatewayEnvironment ? 1 : 0}`
   ]!;
 }
@@ -207,12 +211,22 @@ const navGroupsWithout = (hidden: ReadonlySet<string>) =>
   }));
 
 /** Built once per combination, so the sidebar gets a stable list. */
-const NAV_GROUPS_BY_AVAILABILITY: Readonly<Record<string, ReturnType<typeof navGroupsWithout>>> = {
+const NAV_GROUPS_WITH_SYNC: Readonly<Record<string, ReturnType<typeof navGroupsWithout>>> = {
   "11": navGroupsWithout(new Set()),
   "10": navGroupsWithout(new Set(["/settings/tools"])),
   "01": navGroupsWithout(new Set(["/settings/secrets"])),
   "00": navGroupsWithout(new Set(["/settings/secrets", "/settings/tools"])),
 };
+
+const NAV_GROUPS_WITHOUT_SYNC = Object.fromEntries(
+  Object.entries(NAV_GROUPS_WITH_SYNC).map(([key, groups]) => [
+    key,
+    groups.map((group) => ({
+      ...group,
+      paths: group.paths.filter((path) => path !== "/settings/sync"),
+    })),
+  ]),
+);
 
 export function keybindingSearchAnchorId<Command extends KeybindingCommand>(command: Command) {
   return `keybinding-${command}` as const;
@@ -1751,6 +1765,12 @@ const ALL_SETTINGS_SEARCH_ITEMS = [
     ],
   },
   {
+    id: "oss-sync",
+    title: msg("Alibaba Cloud OSS"),
+    to: "/settings/sync",
+    searchTerms: [msg("cross-device sync threads files memory bucket access keys recovery key")],
+  },
+  {
     id: "secret-providers",
     title: msg("Secret providers"),
     to: "/settings/secrets",
@@ -1803,6 +1823,7 @@ const SETTINGS_CATEGORY_SCOPES: Readonly<Record<SettingsPath, SettingsSearchScop
   "/settings/worktrees": "project-defaults",
   "/settings/connections": "connections",
   "/settings/access": "connections",
+  "/settings/sync": null,
   "/settings/secrets": null,
   "/settings/scheduled-tasks": null,
   "/settings/tools": null,
@@ -1948,6 +1969,7 @@ export function filterAvailableSettingsSearchItems(
         availability.hasFastWorktreeCheckoutEnvironment === true) &&
       (!item.agentFeedbackOnly || availability.hasAgentFeedbackEnvironment === true) &&
       (!item.textGeneratorsOnly || availability.hasTextGeneratorsEnvironment === true) &&
+      (item.to !== "/settings/sync" || availability.canSync === true) &&
       (!item.secretProvidersOnly || availability.hasSecretProvidersEnvironment === true) &&
       (!item.mcpGatewayOnly || availability.hasMcpGatewayEnvironment === true),
   );
