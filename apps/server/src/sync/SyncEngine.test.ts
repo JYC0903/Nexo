@@ -77,7 +77,7 @@ const setup = Effect.gen(function* () {
       },
       store: () => store,
       threads: {
-        read: () => Effect.sync(() => ({ projectId, title: "private thread", messages })),
+        read: () => Effect.sync(() => ({ projectId, title: "private token: example", messages })),
         apply: (input) =>
           Effect.sync(() => {
             assert.equal(input.projectId, projectId);
@@ -120,6 +120,8 @@ it.effect(
         assert.notInclude(JSON.stringify(saved), value);
       yield* b.save;
       a.messages.push(...Array.from({ length: 2001 }, (_, i) => message(i)));
+      a.messages[0] = { ...message(0), text: "token: " + "example".repeat(8) };
+      a.messages[1] = { ...message(1), text: config.accessKeySecret };
       yield* fs.writeFileString(a.report, "quarterly report");
       yield* manageMemory(sql, {
         projectId: a.target.projectId,
@@ -141,10 +143,11 @@ it.effect(
       for (const [key, data] of objects) {
         assert.notMatch(
           key + Buffer.from(data).toString(),
-          /private|quarterly|weekly|report.md|office/,
+          /private|quarterly|weekly|report.md|office|dummy-credential|example/,
         );
       }
       const list = yield* b.run({ type: "list" });
+      assert.equal(list.cloud?.[0]?.title, "private token: example");
       assert.equal(list.cloud?.[0]?.syncId, syncId);
       const pull = yield* b.run({
         type: "sync",
@@ -222,23 +225,23 @@ it.effect(
     }).pipe(Effect.provide(layer)),
 );
 
-it.effect("blocks credential leaks and automatic sync after a workspace move", () =>
-  Effect.gen(function* () {
-    const { a, b, objects, fs } = yield* setup;
-    yield* a.save;
-    a.messages.push({ ...message(0), text: config.accessKeySecret });
-    assert.equal((yield* Effect.flip(a.sync)).reason, "sensitive");
-    a.messages[0] = message(0);
-    yield* fs.writeFileString(a.report, config.recoveryKey);
-    assert.equal((yield* Effect.flip(a.sync)).reason, "sensitive");
-    assert.equal(objects.size, 0);
-    yield* fs.writeFileString(a.report, "safe");
-    yield* a.sync;
-    a.workspace.root = b.workspace.root;
-    yield* a.tick;
-    assert.equal((yield* a.run({ type: "status" })).bindings[0]?.lastError, "invalid");
-    assert.isFalse(yield* fs.exists(b.report));
-  }).pipe(Effect.provide(layer)),
+it.effect(
+  "blocks sync credentials in selected files and automatic sync after a workspace move",
+  () =>
+    Effect.gen(function* () {
+      const { a, b, objects, fs } = yield* setup;
+      yield* a.save;
+      a.messages.push(message(0));
+      yield* fs.writeFileString(a.report, config.recoveryKey);
+      assert.equal((yield* Effect.flip(a.sync)).reason, "sensitive");
+      assert.equal(objects.size, 0);
+      yield* fs.writeFileString(a.report, "safe");
+      yield* a.sync;
+      a.workspace.root = b.workspace.root;
+      yield* a.tick;
+      assert.equal((yield* a.run({ type: "status" })).bindings[0]?.lastError, "invalid");
+      assert.isFalse(yield* fs.exists(b.report));
+    }).pipe(Effect.provide(layer)),
 );
 
 it.effect("branches a conflicting document and preserves both versions locally", () =>

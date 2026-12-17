@@ -143,7 +143,6 @@ export const makeEngine = Effect.fn("OssSync.make")(function* (deps: {
     const credentials = [config.accessKeyId, config.accessKeySecret, config.recoveryKey];
     const containsCredential = (data: string | Buffer) =>
       credentials.some((key) => data.includes(key));
-    const sensitive = (text: string) => isSensitiveMemory(text) || containsCredential(text);
     const archive = yield* Effect.try({
       try: () => createArchive(deps.store(config), config.recoveryKey),
       catch: failure,
@@ -176,7 +175,6 @@ export const makeEngine = Effect.fn("OssSync.make")(function* (deps: {
     const divergent = !prefixOf(here, there) && !prefixOf(there, here);
     const history = here.length >= there.length || divergent ? here : there;
     const title = local?.title ?? remote?.title ?? "";
-    if (sensitive(title) || history.some((m) => sensitive(m.text))) return yield* fail("sensitive");
     const git = yield* io(() => gitState(root));
     if (containsCredential(git)) return yield* fail("sensitive");
     const scope = { projectId, ...(threadId ? { threadId } : {}) };
@@ -194,7 +192,8 @@ export const makeEngine = Effect.fn("OssSync.make")(function* (deps: {
         })
       : undefined;
     const notes = plan?.notes ?? remote?.notes ?? [];
-    if (notes.some((note) => sensitive(note.text))) return yield* fail("sensitive");
+    if (notes.some((note) => isSensitiveMemory(note.text) || containsCredential(note.text)))
+      return yield* fail("sensitive");
     const localFiles = directories.length
       ? yield* io(() => scanFiles(root, directories, credentials))
       : [];

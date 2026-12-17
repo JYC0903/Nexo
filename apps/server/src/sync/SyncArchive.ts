@@ -175,13 +175,10 @@ export function createArchive(store: ArchiveStore, recoveryKey: string) {
   }
   async function messages(m: Manifest, local: readonly SyncMessage[] = []) {
     const result: SyncMessage[] = [];
-    let total = 0;
     for (const page of m.pages) {
       const part = local.slice(result.length, result.length + 32);
       const encoded = json(part);
       const data = id(encoded) === page ? encoded : await open(blobPath(page));
-      total += data.length;
-      if (total > 32 * 1024 * 1024) throw new OssSyncError({ reason: "size" });
       const values: unknown = JSON.parse(data.toString());
       if (!isPage(values) || values.length > 32) throw invalid();
       result.push(...values);
@@ -203,11 +200,8 @@ export function createArchive(store: ArchiveStore, recoveryKey: string) {
     const parent = prior?.revision ?? root;
     const pages: string[] = [];
     const existing = new Set(previous?.pages);
-    let total = 0;
     for (let offset = 0; offset < history.length; offset += 32) {
       const data = json(history.slice(offset, offset + 32));
-      total += data.length;
-      if (total > 32 * 1024 * 1024) throw new OssSyncError({ reason: "size" });
       const hash = id(data);
       if (!existing.has(hash)) await write(blobPath(hash), data);
       pages.push(hash);
