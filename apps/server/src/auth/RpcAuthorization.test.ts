@@ -2,6 +2,7 @@ import {
   AuthEnvironmentMaintainScope,
   AuthDiagnosticsReadScope,
   AuthFilesystemReadScope,
+  AuthFilesystemWriteScope,
   AuthProvidersManageScope,
   AuthSettingsWriteScope,
   AuthAccessWriteScope,
@@ -964,4 +965,49 @@ it.effect("requires provider management to send /logout through chat", () =>
       "manager",
     ]);
   }).pipe(Effect.scoped),
+);
+
+it.effect("authorizes OSS settings, conversation access and local file writes independently", () =>
+  Effect.gen(function* () {
+    const method = WS_METHODS.ossSync;
+    const group = WsRpcGroup.omit(
+      ...[...WsRpcGroup.requests.keys()].filter(
+        (tag): tag is Exclude<keyof typeof RPC_REQUIRED_SCOPES, typeof method> => tag !== method,
+      ),
+    );
+    const handlers = group.toLayerHandler(method, () =>
+      Effect.succeed({
+        config: null,
+        bindings: [],
+        cloud: null,
+        preview: null,
+        result: "ok" as const,
+      }),
+    );
+    const clientWith = (...scopes: Parameters<typeof RpcAuthorization.layer>[0]) =>
+      RpcTest.makeClient(group).pipe(
+        Effect.provide(Layer.merge(handlers, RpcAuthorization.layer(scopes))),
+      );
+    const basic = [AuthSettingsWriteScope, AuthOrchestrationOperateScope] as const;
+    const target = {
+      projectId: ProjectId.make("demo"),
+      threadId: ThreadId.make("local"),
+      memory: false,
+      auto: false,
+      directories: ["reports"],
+    };
+    const settings = yield* clientWith(AuthSettingsWriteScope);
+    expect(yield* Effect.flip(settings[method]({ type: "status" }))).toMatchObject({
+      requiredPermission: AuthOrchestrationOperateScope,
+    });
+    const chat = yield* clientWith(...basic);
+    expect(yield* Effect.flip(chat[method]({ type: "preview", target }))).toMatchObject({
+      requiredPermission: AuthFilesystemReadScope,
+    });
+    const reader = yield* clientWith(...basic, AuthFilesystemReadScope);
+    expect((yield* reader[method]({ type: "preview", target })).result).toBe("ok");
+    expect(yield* Effect.flip(reader[method]({ type: "sync", target }))).toMatchObject({
+      requiredPermission: AuthFilesystemWriteScope,
+    });
+  }),
 );

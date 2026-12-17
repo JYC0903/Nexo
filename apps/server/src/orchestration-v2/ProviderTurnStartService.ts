@@ -1078,12 +1078,25 @@ export const layer: Layer.Layer<
       const isSideChatHandoff = (handoff: OrchestrationV2ContextHandoff) =>
         projection.thread.lineage.sideChat === true &&
         ContextHandoffService.isSideChatContextHandoff(handoff);
-      const handoffs = projection.contextHandoffs.filter(
-        (handoff) =>
+      const handoffs = projection.contextHandoffs.filter((handoff) => {
+        // A synced suffix belongs to the next explicit user prompt, not to a schedule
+        // or fresh session. A deferred prompt or provider switch can change the target.
+        if (handoff.id.startsWith("nexo-sync:")) {
+          return (
+            handoff.status === "ready" &&
+            (handoff.delivery === undefined || handoff.delivery.status === "pending") &&
+            handoff.coveredRunOrdinals.to >= contextBoundary &&
+            run.freshContext !== true &&
+            message?.createdBy === "user" &&
+            message.scheduledTaskId === undefined
+          );
+        }
+        return (
           !isSideChatHandoff(handoff) &&
           (handoff.transferId == null || !subagentResultTransfers.has(handoff.transferId)) &&
-          isPendingForRun(handoff),
-      );
+          isPendingForRun(handoff)
+        );
+      });
       // Carried forward until a provider turn accepts them, also after a provider switch. A fresh
       // session starts without them, and an unscheduled fresh run retires them. A schedule's fresh
       // run is a side conversation, so the thread's next turn still gets them.

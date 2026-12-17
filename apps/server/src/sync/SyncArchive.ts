@@ -1,0 +1,241 @@
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Authenticated encryption and keyed content addressing at the storage boundary.
+import * as NodeCrypto from "node:crypto";
+import { IsoDateTime, NonNegativeInt, OssSyncError } from "@t3tools/contracts";
+import * as Schema from "effect/Schema";
+import { OssStoreError, type createOssStore } from "./OssStore.ts";
+
+const syncIdPattern = /^[a-f0-9]{32}$/;
+const digest = Schema.String.check(Schema.isPattern(/^[a-f0-9]{64}$/));
+const message = Schema.Struct({
+  role: Schema.Literals(["user", "assistant"]),
+  text: Schema.String,
+  createdAt: IsoDateTime,
+});
+export type SyncMessage = typeof message.Type;
+const file = Schema.Struct({ path: Schema.String, blob: digest, size: NonNegativeInt });
+export type SyncFile = typeof file.Type;
+const note = Schema.Struct({
+  id: Schema.String.check(Schema.isPattern(syncIdPattern)),
+  scope: Schema.Literals(["project", "thread"]),
+  text: Schema.String.check(Schema.isMaxLength(1200)),
+  pinned: Schema.Boolean,
+  status: Schema.Literals(["active", "expired", "deleted"]),
+});
+export type SyncNote = typeof note.Type;
+const manifest = Schema.Struct({
+  version: Schema.Literal(1),
+  parent: Schema.optionalKey(digest),
+  title: Schema.String,
+  updatedAt: IsoDateTime,
+  git: Schema.String,
+  messages: NonNegativeInt,
+  pages: Schema.Array(digest),
+  files: Schema.Array(file),
+  notes: Schema.Array(note),
+});
+export type Manifest = typeof manifest.Type;
+export type ArchiveStore = Pick<ReturnType<typeof createOssStore>, "list" | "get" | "put">;
+const isPage = Schema.is(Schema.Array(message));
+const isStoreError = Schema.is(OssStoreError);
+const isManifest = Schema.is(manifest);
+const index = "nexo-v1/index/";
+const root = "0".repeat(64);
+const json = (value: unknown) => Buffer.from(JSON.stringify(value));
+const invalid = () => new OssSyncError({ reason: "response" });
+export const newSyncId = () => NodeCrypto.randomBytes(16).toString("hex");
+export const sha = (value: Uint8Array | string) =>
+  NodeCrypto.createHash("sha256").update(value).digest("hex");
+export function historyId(messages: readonly SyncMessage[]) {
+  return sha(json(messages.map(({ role, text, createdAt }) => [role, text, createdAt])));
+}
+
+function parseRevision(path: string) {
+  const parts = /^nexo-v1\/index\/([a-f0-9]{32})\/([a-f0-9]{64})-([a-f0-9]{64})$/.exec(path);
+  if (!parts?.[1] || !parts[2] || !parts[3]) throw invalid();
+  return { path, physicalId: parts[1], parent: parts[2], revision: parts[3] };
+}
+
+function checkManifest(value: unknown, parent: string): Manifest {
+  if (
+    !isManifest(value) ||
+    (value.parent !== undefined && value.parent !== parent) ||
+    value.pages.length !== Math.ceil(value.messages / 32) ||
+    new Set(value.notes.map((n) => n.id)).size !== value.notes.length ||
+    new Set(value.files.map((f) => f.path)).size !== value.files.length
+  )
+    throw invalid();
+  return value;
+}
+
+export function createArchive(store: ArchiveStore, recoveryKey: string) {
+  if (!/^[0-9a-f]{64}$/.test(recoveryKey)) throw new OssSyncError({ reason: "key" });
+  const subkey = (purpose: string) =>
+    NodeCrypto.createHmac("sha256", Buffer.from(recoveryKey, "hex")).update(purpose).digest();
+  const key = subkey("nexo-sync-v1/encryption");
+  const address = subkey("nexo-sync-v1/address");
+  const id = (data: Uint8Array) =>
+    NodeCrypto.createHmac("sha256", address).update(data).digest("hex");
+  const seal = (path: string, data: Uint8Array) => {
+    const nonce = NodeCrypto.randomBytes(12);
+    const cipher = NodeCrypto.createCipheriv("aes-256-gcm", key, nonce);
+    cipher.setAAD(Buffer.from(path));
+    return Buffer.concat([nonce, cipher.update(data), cipher.final(), cipher.getAuthTag()]);
+  };
+  async function open(path: string) {
+    const bytes = await store.get(path);
+    try {
+      const decipher = NodeCrypto.createDecipheriv("aes-256-gcm", key, bytes.subarray(0, 12));
+      decipher.setAAD(Buffer.from(path));
+      decipher.setAuthTag(bytes.subarray(-16));
+      const data = Buffer.concat([decipher.update(bytes.subarray(12, -16)), decipher.final()]);
+      if (!path.endsWith(id(data))) throw invalid();
+      return data;
+    } catch {
+      throw new OssSyncError({ reason: "key" });
+    }
+  }
+  async function write(path: string, data: Uint8Array) {
+    try {
+      await store.put(path, seal(path, data));
+    } catch (error) {
+      if (!isStoreError(error) || error.code !== "conflict") throw error;
+    }
+    if (!(await open(path)).equals(data)) throw invalid();
+  }
+  const blobPath = (hash: string) => "nexo-v1/data/" + hash;
+  const readManifest = async (path: string) => {
+    const { parent } = parseRevision(path);
+    const value: unknown = JSON.parse((await open(path)).toString());
+    return checkManifest(value, parent);
+  };
+
+  // Aliases identify the first edge of a fork, not a moving leaf. Walk each
+  // physical stream from its root; the first child inherits its parent's alias.
+  async function discover(boundPath?: string) {
+    type Revision = ReturnType<typeof parseRevision>;
+    const children = new Map<string, Revision[]>();
+    const streams = new Set<string>();
+    const seen = new Set<string>();
+    const paths = await store.list(index);
+    if (boundPath !== undefined && !paths.includes(boundPath)) {
+      throw new OssSyncError({ reason: "notFound" });
+    }
+    for (const path of paths.sort()) {
+      const entry = parseRevision(path);
+      const { physicalId, parent, revision } = entry;
+      if (revision === root || seen.has(physicalId + revision)) throw invalid();
+      seen.add(physicalId + revision);
+      streams.add(physicalId);
+      const siblings = children.get(physicalId + parent);
+      if (siblings) siblings.push(entry);
+      else children.set(physicalId + parent, [entry]);
+    }
+    const entries = new Map<string, string>();
+    let boundId: string | undefined;
+    const queue = Array.from(streams, (physicalId) => ({
+      key: physicalId + root,
+      syncId: physicalId,
+    }));
+    // An iterative walk also handles long-lived streams with many revisions.
+    for (const { key, syncId } of queue) {
+      const siblings = children.get(key);
+      if (!siblings) throw invalid();
+      for (const [i, entry] of siblings.entries()) {
+        const alias = i === 0 ? syncId : sha(entry.path).slice(0, 32);
+        if (boundPath === entry.path) boundId = alias;
+        const childKey = entry.physicalId + entry.revision;
+        seen.delete(childKey);
+        if (children.has(childKey)) queue.push({ key: childKey, syncId: alias });
+        else {
+          if (entries.has(alias)) throw invalid();
+          entries.set(alias, entry.path);
+        }
+      }
+    }
+    // A missing parent, cycle or alias collision must never silently hide a fork.
+    if (seen.size) throw invalid();
+    if (boundId === undefined) return { entries };
+    const path = entries.get(boundId);
+    if (!path) throw invalid();
+    return { entries, resolved: { syncId: boundId, path } };
+  }
+
+  async function heads(boundPath?: string) {
+    const { entries, resolved } = await discover(boundPath);
+    if (!resolved) return entries;
+    const ordered = new Map([[resolved.syncId, resolved.path]]);
+    for (const [alias, path] of entries) ordered.set(alias, path);
+    return ordered;
+  }
+
+  async function resolve(boundPath: string) {
+    const { resolved } = await discover(boundPath);
+    if (!resolved) throw new OssSyncError({ reason: "notFound" });
+    return resolved;
+  }
+  async function messages(m: Manifest, local: readonly SyncMessage[] = []) {
+    const result: SyncMessage[] = [];
+    let total = 0;
+    for (const page of m.pages) {
+      const part = local.slice(result.length, result.length + 32);
+      const encoded = json(part);
+      const data = id(encoded) === page ? encoded : await open(blobPath(page));
+      total += data.length;
+      if (total > 32 * 1024 * 1024) throw new OssSyncError({ reason: "size" });
+      const values: unknown = JSON.parse(data.toString());
+      if (!isPage(values) || values.length > 32) throw invalid();
+      result.push(...values);
+    }
+    if (result.length !== m.messages) throw invalid();
+    return result;
+  }
+  async function publish(
+    syncId: string,
+    previousPath: string | undefined,
+    previous: Manifest | undefined,
+    metadata: Pick<Manifest, "title" | "git" | "notes" | "files" | "updatedAt">,
+    history: readonly SyncMessage[],
+    uploads: ReadonlyMap<string, Uint8Array>,
+  ) {
+    if (!syncIdPattern.test(syncId)) throw invalid();
+    const prior = previousPath === undefined ? undefined : parseRevision(previousPath);
+    const physicalId = prior?.physicalId ?? syncId;
+    const parent = prior?.revision ?? root;
+    const pages: string[] = [];
+    const existing = new Set(previous?.pages);
+    let total = 0;
+    for (let offset = 0; offset < history.length; offset += 32) {
+      const data = json(history.slice(offset, offset + 32));
+      total += data.length;
+      if (total > 32 * 1024 * 1024) throw new OssSyncError({ reason: "size" });
+      const hash = id(data);
+      if (!existing.has(hash)) await write(blobPath(hash), data);
+      pages.push(hash);
+    }
+    for (const [hash, data] of uploads) await write(blobPath(hash), data);
+    const next: Manifest = {
+      version: 1,
+      ...metadata,
+      // Include the parent in the revision digest: equal snapshots reached via
+      // different branches must not join, even with identical device clocks.
+      parent,
+      pages,
+      messages: history.length,
+    };
+    const bytes = json(checkManifest(next, parent));
+    const path = index + physicalId + "/" + parent + "-" + id(bytes);
+    await write(path, bytes);
+    return { path, manifest: next };
+  }
+  return {
+    heads,
+    resolve,
+    discover,
+    streamId: (...parts: readonly unknown[]) => id(json(parts)).slice(0, 32),
+    readManifest,
+    publish,
+    messages,
+    id,
+    readFile: (hash: string) => open(blobPath(hash)),
+  };
+}

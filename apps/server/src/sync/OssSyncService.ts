@@ -1,0 +1,44 @@
+import { type OssSyncError, type OssSyncInput, type OssSyncSnapshot } from "@t3tools/contracts";
+import * as Context from "effect/Context";
+import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
+import * as Layer from "effect/Layer";
+import * as SqlClient from "effect/sql/SqlClient";
+import { ServerSecretStore } from "../auth/ServerSecretStore.ts";
+import { ProjectService } from "../project/ProjectService.ts";
+import { forkParked } from "../serverActivation.ts";
+import { createOssStore } from "./OssStore.ts";
+import { makeEngine } from "./SyncEngine.ts";
+import { makeSyncThreads } from "./SyncThreads.ts";
+
+export class OssSyncService extends Context.Service<
+  OssSyncService,
+  {
+    readonly run: (input: OssSyncInput) => Effect.Effect<OssSyncSnapshot, OssSyncError>;
+  }
+>()("t3/sync/OssSyncService") {}
+
+export const layer = Layer.effect(
+  OssSyncService,
+  Effect.gen(function* () {
+    const projects = yield* ProjectService;
+    const engine = yield* makeEngine({
+      secrets: yield* ServerSecretStore,
+      sql: yield* SqlClient.SqlClient,
+      projectRoot: (projectId) =>
+        projects
+          .getById(projectId)
+          .pipe(
+            Effect.map((p) =>
+              Option.isSome(p) && p.value.archivedAt === null ? p.value.workspaceRoot : undefined,
+            ),
+          ),
+      threads: yield* makeSyncThreads,
+      store: createOssStore,
+    });
+    yield* forkParked(
+      Effect.sleep("2 minutes").pipe(Effect.andThen(engine.tick), Effect.ignore, Effect.forever),
+    );
+    return OssSyncService.of({ run: engine.run });
+  }),
+);
