@@ -219,7 +219,7 @@ it.layer(NodeServices.layer)("DesktopCliCommand", (it) => {
     }),
   );
 
-  it.effect("leaves the Windows PATH alone when it cannot be read", () =>
+  it.effect("leaves the Windows PATH alone on first launch and when it cannot be read", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const home = yield* fs.makeTempDirectoryScoped();
@@ -227,6 +227,8 @@ it.layer(NodeServices.layer)("DesktopCliCommand", (it) => {
       const { registry, spawner } = fakePowerShell(userPath);
       const command = yield* commandIn({ home, platform: "win32" }, spawner);
 
+      yield* command.installOnFirstLaunch;
+      expect(registry).toMatchObject({ path: userPath, writes: 0 });
       registry.failReads = true;
       const error = yield* Effect.flip(command.install);
       expect(error.message).toContain("left unchanged");

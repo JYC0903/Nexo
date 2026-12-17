@@ -48,6 +48,8 @@ describe("DesktopEnvironment", () => {
       });
 
       assert.equal(environment.appRoot, "/install/resources/app.asar");
+      assert.equal(environment.stateDir, "/Users/alice/AppData/Roaming/Nexo/daily/userdata");
+      assert.equal(environment.appUserModelId, "local.nexo.desktop");
       assert.equal(environment.serverRoot, "/install/resources/server.asar");
       assert.equal(
         environment.backendEntryPath,

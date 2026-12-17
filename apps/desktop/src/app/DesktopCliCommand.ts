@@ -447,7 +447,9 @@ export const make = Effect.gen(function* () {
 
   const installOnFirstLaunch: DesktopCliCommand["Service"]["installOnFirstLaunch"] = Effect.gen(
     function* () {
-      if (!environment.isPackaged || (yield* exists(firstLaunchMarker))) return;
+      // The optional upstream-compatible t3 launcher must not take over the
+      // user's PATH when installing the standalone Windows app.
+      if (!environment.isPackaged || windows || (yield* exists(firstLaunchMarker))) return;
       // Mark first so a failed or removed install is never retried behind the user's back.
       yield* fs.writeFileString(firstLaunchMarker, "");
       if (!freshInstall) {
@@ -463,16 +465,13 @@ export const make = Effect.gen(function* () {
           });
         }
       }
-      // A t3 that is not ours in these folders, even off PATH, means the user has one already. On
-      // Windows the app never writes there, so any t3 there is someone else's.
+      // A t3 that is not ours in these folders, even off PATH, means the user has one already.
       for (const directory of userCandidates(environment.homeDirectory)) {
-        for (const name of windows ? ["t3.cmd", "t3.exe"] : ["t3"]) {
-          const other = path.join(directory, name);
-          const present =
-            (yield* exists(other)) || Option.isSome(yield* fs.readLink(other).pipe(Effect.option));
-          if (present && (windows || !(yield* isOurLink(other)))) {
-            return yield* logInfo("left the t3 command to Settings beside another t3", { other });
-          }
+        const other = path.join(directory, "t3");
+        const present =
+          (yield* exists(other)) || Option.isSome(yield* fs.readLink(other).pipe(Effect.option));
+        if (present && !(yield* isOurLink(other))) {
+          return yield* logInfo("left the t3 command to Settings beside another t3", { other });
         }
       }
       const installed = yield* install;

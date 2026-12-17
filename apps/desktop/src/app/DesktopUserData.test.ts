@@ -20,6 +20,15 @@ it.effect.each(["t3code", "T3 Code (Alpha)"])(
       yield* fs.makeDirectory(path.join(source, "IndexedDB"), { recursive: true });
       yield* fs.writeFileString(path.join(source, "Local State"), state);
       yield* fs.writeFileString(path.join(source, "IndexedDB", "LOCK"), "V1 owns this database");
+      const profile = yield* resolveUserDataPath({
+        appDataDirectory: directory,
+        isDevelopment: false,
+        isPackaged: true,
+        platform: "win32",
+      });
+      assert.equal(profile, path.join(directory, "Nexo", "profile"));
+      assert.isFalse(yield* fs.exists(path.join(profile, "Local State")));
+      assert.isFalse(yield* fs.exists(destination));
       yield* resolveUserDataPath({
         appDataDirectory: directory,
         isDevelopment: false,

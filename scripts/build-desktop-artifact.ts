@@ -23,6 +23,7 @@ import rootPackageJson from "../package.json" with { type: "json" };
 import desktopPackageJson from "../apps/desktop/package.json" with { type: "json" };
 import gnomeCaptureBundle from "../apps/desktop/gnome-extension/bundle.json" with { type: "json" };
 import serverPackageJson from "../apps/server/package.json" with { type: "json" };
+import { NEXO_WINDOWS_APP_ID } from "../apps/desktop/src/app/nexoWindows.ts";
 
 import {
   ReleasePackageManifestError,
@@ -2906,7 +2907,7 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
 ) {
   const buildConfig: Record<string, unknown> = {
     afterPack: (yield* Path.Path).join(yield* RepoRoot, "scripts/prepare-server-compile-cache.cjs"),
-    appId: DESKTOP_APP_ID,
+    appId: platform === "win" ? NEXO_WINDOWS_APP_ID : DESKTOP_APP_ID,
     productName: resolveDesktopProductName(version),
     artifactName: "Nexo-${version}-${arch}.${ext}",
     electronLanguages: [...DESKTOP_ELECTRON_LANGUAGES],
@@ -2952,7 +2953,9 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
   const updateChannel = resolveDesktopUpdateChannel(version);
   // Missing publish config infers a GitHub feed from tokens; staging has no repository, so manifest generation would crash.
   buildConfig.publish = null;
-  if (!isDesktopPreviewVersion(version)) {
+  // Unsigned Nexo installers are standalone builds, not subscribers to an inferred
+  // repository feed. In particular, a fork or an upstream CI job must not set it.
+  if (!isDesktopPreviewVersion(version) && (platform !== "win" || signed || mockUpdates)) {
     const publishConfig = yield* resolveGitHubPublishConfig(updateChannel);
     if (publishConfig) {
       buildConfig.publish = [publishConfig];
@@ -4045,7 +4048,22 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
 
   yield* Effect.log("[desktop-artifact] Staging release app...");
   yield* fs.copy(distDirs.desktopDist, path.join(stageAppDir, "apps/desktop/dist-electron"));
-  yield* fs.copy(distDirs.desktopResources, stageResourcesDir);
+  if (options.platform === "win") {
+    // The NSIS installer needs only its include and the Nexo .ico staged below,
+    // not the Linux metadata or DMG artwork. Keep license notices in app.asar.
+    yield* fs.makeDirectory(stageResourcesDir, { recursive: true });
+    yield* fs.copyFile(
+      path.join(distDirs.desktopResources, "installer.nsh"),
+      path.join(stageResourcesDir, "installer.nsh"),
+    );
+    yield* fs.copyFile(path.join(repoRoot, "LICENSE"), path.join(stageAppDir, "Nexo-LICENSE.txt"));
+    yield* fs.copy(
+      path.join(repoRoot, "third-party-licenses"),
+      path.join(stageAppDir, "third-party-licenses"),
+    );
+  } else {
+    yield* fs.copy(distDirs.desktopResources, stageResourcesDir);
+  }
   if (options.platform === "linux") {
     const extensionDir = path.join(stageAppDir, "apps/desktop/gnome-extension");
     yield* fs.makeDirectory(extensionDir, { recursive: true });
@@ -4171,7 +4189,7 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
       ? path.join(stageAppDir, WINDOWS_SERVER_RESOURCE_SOURCE_DIR, WINDOWS_SERVER_ASAR_RESOURCE)
       : undefined;
   const stagePackageJson: StagePackageJson = {
-    name: "t3code",
+    name: options.platform === "win" ? "nexo-desktop" : "t3code",
     version: appVersion,
     buildVersion: appVersion,
     t3codeCommitHash: commitHash,
@@ -4182,7 +4200,7 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
     description:
       "Nexo is an open-source desktop app for coding agents. Work with your existing agent subscriptions, review code changes, and run commands in your projects. Connect from desktop, web, or mobile to continue working remotely.",
     license: "MIT",
-    homepage: "https://t3.codes",
+    homepage: "https://github.com/JYC0903/Nexo",
     author: "Nexo contributors",
     main: "apps/desktop/dist-electron/boot.cjs",
     build: yield* createBuildConfig(

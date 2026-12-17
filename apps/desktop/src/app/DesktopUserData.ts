@@ -35,10 +35,15 @@ export const resolveUserDataPath = Effect.fn("desktop.userData.resolveUserDataPa
   function* (input: {
     readonly appDataDirectory: string;
     readonly isDevelopment: boolean;
+    readonly isPackaged?: boolean;
     readonly platform: NodeJS.Platform;
   }) {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
+    // Nexo is not an upgrade of T3 Code. Do not copy its Windows safeStorage keys.
+    if (input.platform === "win32" && input.isPackaged) {
+      return path.join(input.appDataDirectory, "Nexo", "profile");
+    }
     const names = input.isDevelopment
       ? { current: "t3code-dev", legacy: "T3 Code (Dev)" }
       : { current: "t3code-v2", legacy: "T3 Code (Alpha)" };

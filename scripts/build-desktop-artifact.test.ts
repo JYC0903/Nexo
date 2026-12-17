@@ -365,6 +365,36 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
     ),
   );
 
+  it.effect(
+    "builds standalone Nexo Windows installers without WSL or an inferred update feed",
+    () =>
+      Effect.gen(function* () {
+        const win = yield* createBuildConfig(
+          "win",
+          "nsis",
+          "1.2.3",
+          false,
+          false,
+          undefined,
+          undefined,
+          false,
+          "x64",
+        );
+        assert.equal(win.appId, "local.nexo.desktop");
+        assert.equal(win.productName, "Nexo");
+        assert.equal(win.artifactName, "Nexo-${version}-${arch}.${ext}");
+        assert.isNull(win.publish);
+        assert.deepStrictEqual((win.win as Record<string, unknown>).target, ["nsis"]);
+        assert.notInclude(JSON.stringify(win.extraResources), "wsl-runtime");
+      }).pipe(
+        Effect.provide(
+          ConfigProvider.layer(
+            ConfigProvider.fromEnv({ env: { GITHUB_REPOSITORY: "pingdotgg/t3code" } }),
+          ),
+        ),
+      ),
+  );
+
   it.effect("packages every platform with Node inspector flags off and run-as-Node left on", () =>
     Effect.gen(function* () {
       const fuses = (platform: "mac" | "linux" | "win", target: string, signed: boolean) =>
@@ -865,7 +895,10 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
       const path = yield* Path.Path;
       const workflow = yield* fs.readFileString(
         yield* path.fromFileUrl(
-          new URL("../.github/workflows/desktop-macos-preview-publish.yml", import.meta.url),
+          new URL(
+            "../.github/upstream-workflows/desktop-macos-preview-publish.yml",
+            import.meta.url,
+          ),
         ),
       );
       const { jobs } = yield* Schema.decodeEffect(
