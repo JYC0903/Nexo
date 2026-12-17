@@ -1,12 +1,13 @@
 # Nexo 桌面打包
 
-[工作流](../../.github/workflows/nexo-desktop.yml) 仅打包，不发布正式版本、不启动模型、不连接用户的 OSS。两个系统的任务互不阻塞，单端失败时仍可下载另一端已上传的产物。旧 T3 流程保存在 `.github/upstream-workflows/` 供对照，不在 Nexo 运行。
+[工作流](../../.github/workflows/nexo-desktop.yml) 不启动模型、不连接用户的 OSS。两个系统独立构建，构建任务只读。仅 `main` 推送的两个任务都成功后，独立的发布任务获得写权限，更新 [rolling 滚动预发布](https://github.com/JYC0903/Nexo/releases/tag/rolling)。旧 T3 流程保存在 `.github/upstream-workflows/` 供对照，不在 Nexo 运行。
 
 ## 触发与下载
 
-- 推送到 `main` 会自动打包，新提交会取消同一分支进行中的旧构建。也可在 [Nexo Desktop](https://github.com/JYC0903/Nexo/actions/workflows/nexo-desktop.yml) 选择 **Run workflow**。普通构建的版本号取自 `apps/desktop/package.json`，按提交 SHA 区分同版本的不同构建。
-- 推送形如 `v1.2.3` 的版本标签，CI 在临时检出中对齐桌面、服务端、Web 和 contracts 版本，不回写仓库。无需创建标签来测试流程。
-- 登录 GitHub，在对应运行的 **Artifacts** 下载压缩包，保留 7 天。解压后，macOS 在该目录运行 `shasum -a 256 -c Nexo-*-arm64.dmg.sha256`；Windows 用 PowerShell 运行 `Get-FileHash .\Nexo-*-x64.exe -Algorithm SHA256`，与同目录的校验文件比对。确认提交来源，校验和不代替发行者签名。
+- 每次推送到 `main` 自动构建，补丁版本号取 `apps/desktop/package.json` 的基础补丁号加工作流运行序号，允许跳号；重跑同一次构建不递增。仅在临时检出中对齐桌面、服务端、Web 和 contracts 版本，不回写仓库。
+- 发布任务串行运行，检查提交仍是主分支最新提交。先验证两端 SHA-256，上传两个安装包和汇总校验文件，核对 GitHub 返回的摘要，再更新 `rolling` 标签和发布说明，删除此预发布内上一轮的同类产物。只有工作流维护的这条预发布会被更新，不清理其他 Release。中途失败时旧版仍可下载；如有多组文件，以发布说明中的版本为准。
+- 从固定的滚动预发布页面直接下载，无 Actions 过期时间。macOS 用 `shasum -a 256 Nexo-*-arm64.dmg`，Windows 用 PowerShell 运行 `Get-FileHash .\Nexo-*-x64.exe -Algorithm SHA256`，对照同版本的 SHA256SUMS 文件。校验和不代替发行者签名。
+- 推送 `vX.Y.Z` 标签或在 [Nexo Desktop](https://github.com/JYC0903/Nexo/actions/workflows/nexo-desktop.yml) 手动运行仅打包，不替换预发布。标签构建使用指定版本。每次构建的 Actions 临时压缩包保留 7 天，单端构建失败时另一端的成功产物仍可下载。
 
 ## 构建与验收
 

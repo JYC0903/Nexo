@@ -33,14 +33,14 @@ vp run dev --no-seed
 
 ## 桌面安装包
 
-打开 [GitHub Actions → Nexo Desktop](https://github.com/JYC0903/Nexo/actions/workflows/nexo-desktop.yml)，选择成功的构建，在 **Artifacts** 中下载对应的压缩包。解压后包含安装包及 SHA-256 校验文件。升级前先等任务结束并完全退出旧版。
+打开 [GitHub Releases → 最新滚动测试版](https://github.com/JYC0903/Nexo/releases/tag/rolling)，在 **Assets** 中直接下载对应的安装包和 SHA256SUMS 校验文件。升级前先等任务结束并完全退出旧版。
 
 | 系统                                | 安装包                | 说明                                                                 |
 | ----------------------------------- | --------------------- | -------------------------------------------------------------------- |
 | macOS 14+ · Apple Silicon（M 系列） | `Nexo-版本-arm64.dmg` | 本地签名，未经公证；可[在 Mac 上自行构建](packaging/macos/README.md) |
 | Windows · x64                       | `Nexo-版本-x64.exe`   | NSIS 安装程序，未做代码签名，不带 WSL 运行时                         |
 
-推送到 `main`、推送 `vX.Y.Z` 标签或在 Actions 手动运行均可打包。测试构建保留 7 天，不会自动发布正式版本。详见[打包与验证说明](docs/nexo/PACKAGING.md)。
+每次推送到 `main` 自动打包，双平台验证通过后更新同一个滚动预发布，替换旧安装包。下载页固定，不受 Actions 临时文件 7 天有效期限制。详见[打包与验证说明](docs/nexo/PACKAGING.md)。
 
 ## 从办公室到家里继续工作
 
