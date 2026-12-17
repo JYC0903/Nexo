@@ -7,6 +7,7 @@ Nexo 以 T3 Code `5836201b7b` 为源码基线，主仓库在 GitHub，Gitee 保�
 ## GitHub 桌面打包
 
 - [Nexo Desktop](PACKAGING.md) 为 macOS arm64 DMG 和 Windows x64 NSIS EXE 分别构建，使用只读权限，成功后上传安装包和校验文件。原上游工作流移出激活目录。
+- 首次 GitHub 构建已生成 DMG。Windows 原生打包额外生成 84 个服务端编译缓存文件，现单独限制在 96 个以内；其他文件仍受原有 80 个文件上限约束。
 - 本机干净源码副本已验证锁文件安装、DMG 构建、镜像校验和从镜像复制后的隔离 WebKit 启动。Windows 安装和首次启动仍需在实际 Windows 设备验收。未配置正式签名、公证或自动更新。
 
 ## 跨设备会话同步（首期本机测试版，未发布）

@@ -796,6 +796,44 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
     ),
   );
 
+  it.effect("budgets Windows bytecode separately without exempting arbitrary resources", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const fixture = yield* makeWindowsPayloadFixture({ copyUnpackedNatives: true });
+        const validate = () =>
+          validateWindowsPackagedPayload({
+            stageDistDir: fixture.stageDistDir,
+            appExecutableName: fixture.appExecutableName,
+            targetArch: "x64",
+            appVersion: WINDOWS_PAYLOAD_FIXTURE_VERSION,
+          });
+        const cache = path.join(fixture.packagedAppDir, "resources", "server-compile-cache");
+        yield* fs.makeDirectory(cache);
+        yield* fs.writeFileString(path.join(cache, "manifest.json"), "{}");
+        const writeBytecode = (i: number) =>
+          fs.writeFileString(path.join(cache, i.toString(16).padStart(8, "0")), "bytecode");
+        for (let i = 0; i < 83; i++) yield* writeBytecode(i);
+        const result = yield* validate();
+        assert.isAbove(result.fileCount, WINDOWS_PACKAGED_PAYLOAD_FILE_LIMIT);
+
+        const regularFiles = result.fileCount - 84;
+        for (let i = regularFiles; i <= WINDOWS_PACKAGED_PAYLOAD_FILE_LIMIT; i++) {
+          yield* fs.writeFileString(path.join(cache, `extra-${i}.js`), "extra");
+        }
+        const payloadError = yield* validate().pipe(Effect.flip);
+        assert.instanceOf(payloadError, WindowsPackagedPayloadValidationError);
+        assert.equal(payloadError.reason, "file-limit-exceeded");
+        yield* fs.remove(path.join(cache, `extra-${regularFiles}.js`));
+        for (let i = 83; i < 96; i++) yield* writeBytecode(i);
+        const cacheError = yield* validate().pipe(Effect.flip);
+        assert.instanceOf(cacheError, WindowsPackagedPayloadValidationError);
+        assert.equal(cacheError.reason, "cache-limit-exceeded");
+      }),
+    ).pipe(Effect.provideService(HostProcess.Platform, "linux")),
+  );
+
   it.effect("rejects a Windows payload that regresses above the file-count budget", () =>
     Effect.scoped(
       Effect.gen(function* () {
