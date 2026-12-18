@@ -4,19 +4,12 @@ import {
   type EnvironmentThreadShell,
 } from "@t3tools/client-runtime/state/models";
 import { filterSearchableThreads } from "@t3tools/client-runtime/state/thread-search";
-import type {
-  OssSyncInput,
-  OssSyncSnapshot,
-  OssSyncTarget,
-  ProjectId,
-  ThreadId,
-} from "@t3tools/contracts";
+import type { OssSyncInput, OssSyncTarget, ProjectId, ThreadId } from "@t3tools/contracts";
 import { useGT } from "gt-react";
 import { ChevronDownIcon, ChevronRightIcon } from "lucide-react";
 import { useRef, useState } from "react";
 
 import { useClientSettings } from "~/hooks/useSettings";
-import { formatBytes } from "~/lib/formatBytes";
 import { formatDateTimeTimestamp } from "~/timestampFormat";
 
 import { Button } from "../ui/button";
@@ -48,7 +41,6 @@ type Item = {
 };
 
 type Review = Item & {
-  preview?: OssSyncSnapshot["preview"];
   error?: string;
   result?: string;
 };
@@ -78,9 +70,8 @@ export function OssSyncLocal({
   const gt = useGT();
   const timestampFormat = useClientSettings((settings) => settings.timestampFormat);
   const [query, setQuery] = useState("");
-  const [collapsed, setCollapsed] = useState<ReadonlySet<ProjectId>>(new Set());
+  const [expanded, setExpanded] = useState<ReadonlySet<ProjectId>>(new Set());
   const [review, setReview] = useState<Review[] | null>(null);
-  const [finished, setFinished] = useState(false);
   const [progress, setProgress] = useState<{ current: number; total: number } | null>(null);
   const stop = useRef(false);
   const busy = pending !== null || progress !== null;
@@ -124,20 +115,15 @@ export function OssSyncLocal({
     onCheck(toggle(checked, ids, value));
   }
 
-  // Keep a fixed list across preview and confirmation. Never enqueue a new or failed row
-  // on confirmation, or reuse per-thread file, memory or automatic-sync permissions.
-  async function processBatch(type: "preview" | "sync", rows: Review[]) {
+  async function upload(rows: Review[]) {
     stop.current = false;
-    setFinished(type === "sync");
-    const queue =
-      type === "preview" ? rows : rows.filter((row) => row.preview && !row.error && !row.result);
     const results = new Map<ThreadId, Review>();
     setReview(rows);
-    for (const [index, row] of queue.entries()) {
+    for (const [index, row] of rows.entries()) {
       if (stop.current) break;
-      setProgress({ current: index + 1, total: queue.length });
+      setProgress({ current: index + 1, total: rows.length });
       let error: string | undefined;
-      const data = await run({ type, target: row.target }, (message) => {
+      const data = await run({ type: "sync", target: row.target }, (message) => {
         error = message;
       });
       // A superseded request or unmounted settings page must not start another transfer.
@@ -146,33 +132,22 @@ export function OssSyncLocal({
         setReview(null);
         return;
       }
-      const result = data && type === "sync" ? syncMessage(data.result, gt) : null;
-      const next: Review =
-        data?.preview && type === "preview"
-          ? { ...row, preview: data.preview }
-          : result
-            ? { ...row, result }
-            : { ...row, error: error ?? syncFailure(null, gt) };
-      results.set(row.id, next);
+      const result = data ? syncMessage(data.result, gt) : null;
+      results.set(
+        row.id,
+        result ? { ...row, result } : { ...row, error: error ?? syncFailure(null, gt) },
+      );
       setReview(rows.map((item) => results.get(item.id) ?? item));
     }
-    if (type === "sync") {
-      onCheck(new Set(rows.filter((row) => !results.get(row.id)?.result).map((row) => row.id)));
-    } else if (stop.current) {
-      setReview(null);
-    }
+    onCheck(new Set(rows.filter((row) => !results.get(row.id)?.result).map((row) => row.id)));
     setProgress(null);
   }
 
   if (review) {
-    const ready = review.filter((row) => row.preview && !row.error && !row.result);
-    const count = ready.length;
     const completed = review.filter((row) => row.result).length;
     const total = review.length;
-    const size = formatBytes(ready.reduce((sum, row) => sum + (row.preview?.bytes ?? 0), 0));
     return (
       <div className="space-y-3 text-sm">
-        <p className="text-xs text-muted-foreground">{gt`Thread text only. No memories, files or automatic sync. Review for sensitive content before uploading.`}</p>
         <div className="max-h-80 divide-y divide-border overflow-y-auto rounded-lg border border-border">
           {review.map((row) => (
             <div key={row.id} className="space-y-1 px-3 py-2 wrap-anywhere">
@@ -183,16 +158,8 @@ export function OssSyncLocal({
                 <p className="text-xs text-destructive">{row.error}</p>
               ) : (
                 <p className="text-xs text-muted-foreground">
-                  {row.result ??
-                    (finished && !progress
-                      ? gt`Skipped`
-                      : row.preview
-                        ? gt`Messages ${{ messages: row.preview.messages }} · ${{ size: formatBytes(row.preview.bytes) }}`
-                        : gt`Pending`)}
+                  {row.result ?? (progress ? gt`Pending` : gt`Skipped`)}
                 </p>
-              )}
-              {row.preview?.gitMismatch && !row.result && (
-                <p className="text-xs text-destructive">{gt`Git revisions differ. Check the local checkout before continuing. Sync will not update your code.`}</p>
               )}
             </div>
           ))}
@@ -201,13 +168,10 @@ export function OssSyncLocal({
           <p role="status" className="me-auto text-xs text-muted-foreground">
             {progress ? (
               <>
-                {finished ? gt`Syncing…` : gt`Preparing preview…`} {progress.current} /{" "}
-                {progress.total}
+                {gt`Syncing…`} {progress.current} / {progress.total}
               </>
-            ) : finished ? (
-              gt`Synced ${{ completed }} of ${{ total }}`
             ) : (
-              gt`Ready: ${{ count }} of ${{ total }} · ${{ size }}`
+              gt`Synced ${{ completed }} of ${{ total }}`
             )}
           </p>
           {progress ? (
@@ -219,18 +183,9 @@ export function OssSyncLocal({
               }}
             >{gt`Stop after this thread`}</Button>
           ) : (
-            <>
-              <Button size="sm" variant="outline" disabled={busy} onClick={() => setReview(null)}>
-                {finished ? gt`Done` : gt`Back`}
-              </Button>
-              {!finished && (
-                <Button
-                  size="sm"
-                  disabled={busy || count === 0}
-                  onClick={() => void processBatch("sync", review)}
-                >{gt`Upload selected (${{ count }})`}</Button>
-              )}
-            </>
+            <Button size="sm" variant="outline" disabled={busy} onClick={() => setReview(null)}>
+              {gt`Done`}
+            </Button>
           )}
         </div>
       </div>
@@ -252,8 +207,9 @@ export function OssSyncLocal({
         value={query}
         disabled={busy}
         onChange={(e) => {
-          setQuery(e.target.value);
-          setCollapsed(new Set());
+          const value = e.target.value;
+          setQuery(value);
+          setExpanded(value.trim() ? new Set(projects.map((project) => project.id)) : new Set());
         }}
       />
       {needle && (
@@ -275,7 +231,7 @@ export function OssSyncLocal({
         {visible.map(({ project, rows, shown }) => {
           const ids = rows.filter((row) => !row.unavailable).map((row) => row.id);
           const count = ids.filter((id) => checked.has(id)).length;
-          const expanded = !collapsed.has(project.id);
+          const open = expanded.has(project.id);
           return (
             <div key={project.id}>
               <div className="sticky top-0 z-10 flex items-center gap-2 bg-background px-3 py-2">
@@ -288,10 +244,10 @@ export function OssSyncLocal({
                 />
                 <button
                   type="button"
-                  aria-expanded={expanded}
+                  aria-expanded={open}
                   aria-label={project.title}
                   className="flex min-w-0 flex-1 items-center gap-2 text-start font-medium"
-                  onClick={() => setCollapsed(toggle(collapsed, [project.id], expanded))}
+                  onClick={() => setExpanded(toggle(expanded, [project.id], !open))}
                 >
                   <span className="min-w-0 flex-1">
                     <span className="block truncate" dir="auto">
@@ -311,14 +267,14 @@ export function OssSyncLocal({
                   <span className="shrink-0 text-xs tabular-nums text-muted-foreground">
                     {count} / {ids.length}
                   </span>
-                  {expanded ? (
+                  {open ? (
                     <ChevronDownIcon className="size-4" />
                   ) : (
                     <ChevronRightIcon className="size-4" />
                   )}
                 </button>
               </div>
-              {expanded &&
+              {open &&
                 shown
                   .toSorted((a, b) => b.updatedAt.localeCompare(a.updatedAt))
                   .map((row) => (
@@ -351,6 +307,7 @@ export function OssSyncLocal({
           );
         })}
       </div>
+      <p className="text-xs text-muted-foreground">{gt`Thread text only. No memories, files or automatic sync. Review for sensitive content before uploading.`}</p>
       <div className="flex flex-wrap items-center justify-end gap-2">
         <span
           role="status"
@@ -375,8 +332,8 @@ export function OssSyncLocal({
         <Button
           size="sm"
           disabled={busy || !selected.length || loading}
-          onClick={() => void processBatch("preview", selected)}
-        >{gt`Preview sync`}</Button>
+          onClick={() => void upload(selected)}
+        >{gt`Upload selected (${{ count: selected.length }})`}</Button>
       </div>
     </>
   );

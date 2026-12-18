@@ -45,7 +45,6 @@ const thread = {
   archivedAt: null,
   lineage: {},
 };
-const preview = { messages: 4, memories: 1, files: 2, bytes: 2048, gitMismatch: true };
 const projectPreview = {
   previewId: "b".repeat(64),
   mode: "git" as const,
@@ -236,12 +235,10 @@ it("keeps test separate from save, requires backup and discards all secret field
   await expect.element(screen.getByLabelText("Bucket name")).toHaveValue("");
 });
 
-it("selects entire projects across filters, allows exceptions and previews only the final selection", async () => {
+it("selects entire projects across filters, allows exceptions and uploads the final selection directly", async () => {
   using rpc = vi
     .spyOn(ossSync, "run")
     .mockReturnValueOnce(success())
-    .mockReturnValueOnce(success({ preview }))
-    .mockReturnValueOnce(success({ preview }))
     .mockReturnValueOnce(success({ bindings: [binding], result: "uploaded" }))
     .mockReturnValueOnce(Effect.fail(new OssSyncError({ reason: "timeout" })));
   await using screen = await render(settings());
@@ -250,11 +247,14 @@ it("selects entire projects across filters, allows exceptions and previews only 
   expect(screen.getByText("Remote work").query()).toBeNull();
   expect(screen.getByText("Archived work").query()).toBeNull();
   expect(screen.getByText("Subagent").query()).toBeNull();
+  expect(screen.getByText("Local report").query()).toBeNull();
+  await button("Office").click();
   await expect.element(checkbox("Active")).toBeDisabled();
   const search = screen.getByRole("searchbox");
   await search.fill("budget");
   await checkbox("Office").click();
   await search.fill("");
+  await button("Office").click();
   await expect.element(checkbox("Local report")).toBeChecked();
   await expect.element(checkbox("Budget")).toBeChecked();
   await expect.element(checkbox("Active")).not.toBeChecked();
@@ -263,94 +263,78 @@ it("selects entire projects across filters, allows exceptions and previews only 
   await checkbox("Home").click();
   expect(screen.container.textContent).toContain("Selected: 2");
   expect(rpc).toHaveBeenCalledOnce();
-  await button("Preview sync").click();
+  await button("Upload selected (2)").click();
   const targets = [
     { ...scope, threadId },
     { ...scope, projectId: homeId, threadId: "personal" },
   ];
-  await expect.element(button("Upload selected (2)")).toBeEnabled();
-  expect(rpc.mock.calls.slice(1).map((call) => call[1].input)).toEqual(
-    targets.map((target) => ({ type: "preview", target })),
-  );
-  await button("Upload selected (2)").click();
   await expect.element(button("Done")).toBeVisible();
-  expect(rpc.mock.calls.slice(3).map((call) => call[1].input)).toEqual(
+  expect(rpc.mock.calls.slice(1).map((call) => call[1].input)).toEqual(
     targets.map((target) => ({ type: "sync", target })),
   );
   expect(screen.container.textContent).toContain("Synced 1 of 2");
   expect(screen.container.textContent).toContain("Could not reach OSS");
   await button("Done").click();
+  await button("Home").click();
   await expect.element(checkbox("Local report")).toBeDisabled();
   await expect.element(checkbox("Personal")).toBeChecked();
   await button("Clear selection").click();
-  await expect.element(button("Preview sync")).toBeDisabled();
+  await expect.element(button("Upload selected (0)")).toBeDisabled();
 });
 
-it("excludes failed previews and keeps the remaining uploads behind confirmation", async () => {
+it("shows failed uploads and keeps only the remaining threads selected", async () => {
   using rpc = vi
     .spyOn(ossSync, "run")
     .mockReturnValueOnce(success())
     .mockReturnValueOnce(Effect.fail(new OssSyncError({ reason: "sensitive" })))
-    .mockReturnValueOnce(success({ preview }))
     .mockReturnValueOnce(success({ result: "uploaded" }));
   await using screen = await render(settings());
   const office = screen.getByRole("checkbox", { name: "Office" });
   await office.click();
   await office.click();
+  await screen.getByRole("button", { name: "Office" }).click();
   await expect.element(screen.getByRole("checkbox", { name: "Budget" })).not.toBeChecked();
   await office.click();
-  await screen.getByRole("button", { name: "Preview sync" }).click();
-  await expect.element(screen.getByRole("button", { name: "Upload selected (1)" })).toBeVisible();
+  await screen.getByRole("button", { name: "Upload selected (2)" }).click();
+  await expect.element(screen.getByRole("button", { name: "Done" })).toBeVisible();
   expect(screen.container.textContent).toContain("potentially sensitive");
-  await screen.getByRole("button", { name: "Upload selected (1)" }).click();
-  expect(rpc).toHaveBeenCalledTimes(4);
-  expect(rpc.mock.calls.at(-1)?.[1].input).toEqual({
-    type: "sync",
-    target: { ...scope, threadId: "budget" },
-  });
+  expect(screen.container.textContent).toContain("Synced 1 of 2");
+  expect(rpc).toHaveBeenCalledTimes(3);
+  expect(rpc.mock.calls.slice(1).map((call) => call[1].input)).toEqual([
+    { type: "sync", target: { ...scope, threadId } },
+    { type: "sync", target: { ...scope, threadId: "budget" } },
+  ]);
 });
 
-it("keeps selections while collapsed and cancels a batch preview without uploading", async () => {
+it("keeps selections while collapsed and uploads without a preview step", async () => {
   using rpc = vi
     .spyOn(ossSync, "run")
     .mockReturnValueOnce(success())
-    .mockReturnValue(success({ preview }));
+    .mockReturnValue(success({ result: "uploaded" }));
   await using screen = await render(settings(), { locale: "zh" });
   const button = (name: string) => screen.getByRole("button", { name });
+  expect(screen.getByText("Local report").query()).toBeNull();
+  await button("Office").click();
+  await expect.element(screen.getByText("Local report")).toBeVisible();
   await button("Office").click();
   expect(screen.getByText("Local report").query()).toBeNull();
   await screen.getByRole("checkbox", { name: "Office" }).click();
   expect(screen.container.textContent).toContain("已选 2 条会话");
-  await button("预览同步内容").click();
-  await expect.element(button("上传所选会话（2）")).toBeVisible();
-  await button("返回").click();
-  await button("Office").click();
-  await expect.element(screen.getByRole("checkbox", { name: "Local report" })).toBeChecked();
-  expect(rpc.mock.calls.map((call) => call[1].input.type)).toEqual([
-    "status",
-    "preview",
-    "preview",
-  ]);
+  await button("上传所选会话（2）").click();
+  await expect.element(button("完成")).toBeVisible();
+  expect(rpc.mock.calls.map((call) => call[1].input.type)).toEqual(["status", "sync", "sync"]);
 });
 
-it("previews a local upload, then requires another preview when options change", async () => {
+it("uploads with sync options directly and sends the selected options", async () => {
   using rpc = vi
     .spyOn(ossSync, "run")
     .mockReturnValueOnce(success())
-    .mockReturnValueOnce(success({ preview }))
-    .mockReturnValueOnce(success({ preview }))
     .mockReturnValueOnce(success({ bindings: [binding], result: "uploaded" }));
   await using screen = await render(settings());
   expect(screen.getByText("Subagent").query()).toBeNull();
+  await screen.getByRole("button", { name: "Office" }).click();
   await screen.getByText("Local report").click();
   await screen.getByRole("button", { name: "Sync options" }).click();
-  const showPreview = screen.getByRole("button", { name: "Preview sync" });
-  await showPreview.click();
-  expect(rpc.mock.calls.at(-1)?.[1]).toEqual({
-    environmentId,
-    input: { type: "preview", target: { ...scope, threadId } },
-  });
-  expect(screen.container.textContent).toContain("Git revisions differ");
   await screen
     .getByRole("textbox", { name: /Files and folders/ })
     .fill("reports\n output/work.pdf ");
@@ -358,11 +342,10 @@ it("previews a local upload, then requires another preview when options change",
     .getByRole("switch", { name: "Include confirmed project and thread memories" })
     .click();
   await screen.getByRole("switch", { name: "Automatic sync" }).click();
-  await showPreview.click();
   await screen.getByRole("button", { name: "Upload thread" }).click();
-  expect(rpc.mock.calls.at(-1)?.[1]).toEqual({
-    environmentId,
-    input: {
+  expect(rpc.mock.calls.map((call) => call[1].input)).toEqual([
+    { type: "status" },
+    {
       type: "sync",
       target: {
         projectId,
@@ -372,7 +355,7 @@ it("previews a local upload, then requires another preview when options change",
         memory: true,
       },
     },
-  });
+  ]);
   expect(screen.container.textContent).toContain("Uploaded to OSS");
 });
 
@@ -382,17 +365,18 @@ it("blocks file sync without file permissions or when the path list is too long"
   await chooseSyncProject(screen);
   await expect.element(screen.getByRole("button", { name: "Preview project" })).toBeDisabled();
   expect(screen.container.textContent).toContain("Project sync requires permission");
+  await screen.getByRole("button", { name: "Office" }).click();
   await screen.getByText("Local report").click();
   await screen.getByRole("button", { name: "Sync options" }).click();
   const paths = screen.getByRole("textbox", { name: /Files and folders/ });
-  const showPreview = screen.getByRole("button", { name: "Preview sync" });
+  const submit = screen.getByRole("button", { name: "Upload thread" });
   await paths.fill("reports");
-  await expect.element(showPreview).toBeDisabled();
+  await expect.element(submit).toBeDisabled();
   expect(screen.container.textContent).toContain("requires permission to read and write");
   await paths.fill("x".repeat(513));
-  await expect.element(showPreview).toBeDisabled();
+  await expect.element(submit).toBeDisabled();
   await paths.fill("");
-  await expect.element(showPreview).toBeEnabled();
+  await expect.element(submit).toBeEnabled();
   expect(rpc).toHaveBeenCalledOnce();
 });
 
@@ -506,7 +490,7 @@ it("links the chosen cloud project once, reuses both IDs and unlinks without tou
   await expect.element(button("取消关联")).toBeVisible();
 });
 
-it("imports only after preview, then sends both IDs for the link and confirms unlinking", async () => {
+it("imports directly, then sends both IDs for the link and confirms unlinking", async () => {
   using rpc = vi
     .spyOn(ossSync, "run")
     .mockReturnValueOnce(success())
@@ -515,9 +499,7 @@ it("imports only after preview, then sends both IDs for the link and confirms un
         cloud: [{ syncId, title: "Cloud report", messages: 4, files: 2, updatedAt: time }],
       }),
     )
-    .mockReturnValueOnce(success({ preview }))
     .mockReturnValueOnce(success({ bindings: [binding], result: "downloaded" }))
-    .mockReturnValueOnce(success({ bindings: [binding], preview }))
     .mockReturnValueOnce(success({ bindings: [binding], result: "branched" }))
     .mockReturnValueOnce(success());
   await using screen = await render(settings());
@@ -526,14 +508,12 @@ it("imports only after preview, then sends both IDs for the link and confirms un
   await button("Cloud threads").click();
   await chooseProject(screen);
   await screen.getByText("Cloud report").click();
-  await button("Preview sync").click();
   await button("Import thread").click();
   expect(rpc.mock.calls.at(-1)?.[1]).toEqual({
     environmentId,
     input: { type: "sync", target: { ...scope, syncId } },
   });
   await button("Sync options").click();
-  await button("Preview sync").click();
   await button("Sync now").click();
   expect(rpc.mock.calls.at(-1)?.[1]).toEqual({
     environmentId,
@@ -567,7 +547,7 @@ it.each([390, 1280])(
       .mockReturnValueOnce(success({ config: null }))
       .mockReturnValueOnce(success())
       .mockReturnValueOnce(success({ projectPreview }))
-      .mockReturnValueOnce(success({ preview }));
+      .mockReturnValueOnce(success({ bindings: [binding], result: "uploaded" }));
     await using screen = await render(settings());
     function checkWidth() {
       const pageBody = screen.container.querySelector<HTMLElement>("[data-settings-page-scroll]")!;
@@ -593,10 +573,12 @@ it.each([390, 1280])(
     await expect.element(screen.getByRole("button", { name: "Upload project" })).toBeVisible();
     checkWidth();
     await screen.getByRole("button", { name: "Cancel", exact: true }).click();
+    await screen.getByRole("button", { name: "Office" }).click();
     await screen.getByText("Local report").click();
     await screen.getByRole("button", { name: "Sync options" }).click();
-    await screen.getByRole("button", { name: "Preview sync" }).click();
-    await expect.element(screen.getByRole("button", { name: "Upload thread" })).toBeVisible();
+    await screen.getByRole("button", { name: "Upload thread" }).click();
+    await expect.element(screen.getByRole("button", { name: "Sync options" })).toBeVisible();
+    expect(screen.container.textContent).toContain("Uploaded to OSS");
     checkWidth();
     expect(rpc).toHaveBeenCalledTimes(4);
   },

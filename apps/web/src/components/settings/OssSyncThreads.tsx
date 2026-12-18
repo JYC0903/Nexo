@@ -13,7 +13,6 @@ import { useState } from "react";
 
 import { requestConfirmDialog } from "~/confirmDialog";
 import { useClientSettings } from "~/hooks/useSettings";
-import { formatBytes } from "~/lib/formatBytes";
 import { useQuietThreadShells } from "~/state/entities";
 import { ossSync } from "~/state/ossSync";
 import { useOlderSettledShelf, useOlderSettledShelfGrowth } from "~/state/olderSettledShelf";
@@ -356,7 +355,6 @@ function Transfer({
   const [paths, setPaths] = useState(target.directories.join("\n"));
   const [memory, setMemory] = useState(target.memory);
   const [auto, setAuto] = useState(target.auto);
-  const [preview, setPreview] = useState<OssSyncSnapshot["preview"]>(null);
   const directories = paths
     .split("\n")
     .map((line) => line.trim())
@@ -382,10 +380,8 @@ function Transfer({
   );
 
   async function transfer() {
-    const type = preview ? "sync" : "preview";
-    const result = await run({ type, target: scope });
-    if (type === "sync" && result) onDone();
-    else setPreview(result?.preview ?? null);
+    const result = await run({ type: "sync", target: scope });
+    if (result) onDone();
   }
 
   return (
@@ -408,10 +404,7 @@ function Transfer({
             checked={memory}
             disabled={busy}
             aria-label={gt`Include confirmed project and thread memories`}
-            onCheckedChange={(checked) => {
-              setMemory(checked);
-              setPreview(null);
-            }}
+            onCheckedChange={setMemory}
           />
         }
       />
@@ -425,10 +418,7 @@ function Transfer({
             dir="ltr"
             spellCheck={false}
             placeholder={PATH_EXAMPLE}
-            onChange={(event) => {
-              setPaths(event.target.value);
-              setPreview(null);
-            }}
+            onChange={(event) => setPaths(event.target.value)}
           />
         </label>
         <p className="text-xs text-muted-foreground">{gt`Enter up to 16 project-relative paths, one per line. Leave blank to exclude files.`}</p>
@@ -453,50 +443,19 @@ function Transfer({
             checked={auto}
             disabled={busy}
             aria-label={gt`Automatic sync`}
-            onCheckedChange={(checked) => {
-              setAuto(checked);
-              setPreview(null);
-            }}
+            onCheckedChange={setAuto}
           />
         }
       />
-      <div className="space-y-3 p-4">
-        {preview && (
-          <div role="status" className="space-y-2">
-            <dl className="flex flex-wrap gap-x-6 gap-y-2 text-sm">
-              {[
-                [gt`Messages`, preview.messages],
-                [gt`Memories`, preview.memories],
-                [gt`Files`, preview.files],
-                [gt`Size`, formatBytes(preview.bytes)],
-              ].map(([label, count]) => (
-                <div key={label}>
-                  <dt className="text-xs text-muted-foreground">{label}</dt>
-                  <dd className="font-medium">{count}</dd>
-                </div>
-              ))}
-            </dl>
-            {preview.gitMismatch && (
-              <p className="text-sm text-destructive">{gt`Git revisions differ. Check the local checkout before continuing. Sync will not update your code.`}</p>
-            )}
-          </div>
-        )}
-        <div className="flex flex-wrap justify-end gap-2">
-          <Button size="sm" variant="ghost" disabled={busy} onClick={onCancel}>{gt`Cancel`}</Button>
-          <Button
-            size="sm"
-            disabled={busy || tooMany || !root || !permitted}
-            onClick={() => void transfer()}
-          >
-            {pending === "preview"
-              ? gt`Preparing preview…`
-              : pending === "sync"
-                ? gt`Syncing…`
-                : preview
-                  ? action
-                  : gt`Preview sync`}
-          </Button>
-        </div>
+      <div className="flex flex-wrap justify-end gap-2 p-4">
+        <Button size="sm" variant="ghost" disabled={busy} onClick={onCancel}>{gt`Cancel`}</Button>
+        <Button
+          size="sm"
+          disabled={busy || tooMany || !root || !permitted}
+          onClick={() => void transfer()}
+        >
+          {pending === "sync" ? gt`Syncing…` : action}
+        </Button>
       </div>
     </SettingsSection>
   );
