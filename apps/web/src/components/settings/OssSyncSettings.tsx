@@ -4,12 +4,14 @@ import { useGT } from "gt-react";
 import { useEffect, useRef, useState } from "react";
 
 import { useStableCallback } from "~/hooks/useStableCallback";
+import { useProjects } from "~/state/entities";
 import { ossSync, useOssSyncEnvironment } from "~/state/ossSync";
 import { useAtomCommand } from "~/state/use-atom-command";
 
 import { Button } from "../ui/button";
 import { syncFailure, syncMessage } from "./OssSync.logic";
 import { OssSyncConnection } from "./OssSyncConnection";
+import { OssSyncProjects } from "./OssSyncProjects";
 import { OssSyncThreads } from "./OssSyncThreads";
 import { SettingsPageContainer, SettingsSection } from "./settingsLayout";
 
@@ -31,6 +33,10 @@ export function OssSyncSettings() {
 
 function OssSyncPanel({ environmentId }: { environmentId: EnvironmentId }) {
   const gt = useGT();
+  const projects = useProjects().filter(
+    (project) =>
+      project.environmentId === environmentId && !project.isScratch && !project.archivedAt,
+  );
   const command = useAtomCommand(ossSync, { reportFailure: false, reportDefect: false });
   const [snapshot, setSnapshot] = useState<OssSyncSnapshot | null>(null);
   const [editing, setEditing] = useState(false);
@@ -50,7 +56,10 @@ function OssSyncPanel({ environmentId }: { environmentId: EnvironmentId }) {
         const error = squashAtomCommandFailure(result);
         const reason =
           error && typeof error === "object" && "reason" in error ? error.reason : null;
-        const message = syncFailure(reason, gt);
+        const message =
+          reason === "conflict" && (input.type === "projectPreview" || input.type === "projectSync")
+            ? gt`Check for local or cloud changes and preview again. If this project already exists in OSS, link it from Cloud projects.`
+            : syncFailure(reason, gt);
         if (onItemError) onItemError(message);
         else setNotice({ error: true, message });
         return null;
@@ -69,7 +78,10 @@ function OssSyncPanel({ environmentId }: { environmentId: EnvironmentId }) {
         cloud: reset ? null : (data.cloud ?? previous?.cloud ?? null),
       }));
       if (reset) setEditing(false);
-      const message = syncMessage(data.result, gt);
+      const message =
+        input.type === "projectSync" && data.projectPreview
+          ? gt`Project sync complete. Threads ${{ threads: data.projectPreview.threads }} · Files ${{ files: data.projectPreview.files }} · Threads skipped ${{ skipped: data.projectPreview.skipped }} · Conflicts ${{ conflicts: data.projectPreview.conflicts }}`
+          : syncMessage(data.result, gt);
       if (!onItemError && message) setNotice({ error: false, message });
       return data;
     },
@@ -117,7 +129,7 @@ function OssSyncPanel({ environmentId }: { environmentId: EnvironmentId }) {
     <>
       <OssSyncConnection
         saved={snapshot.config}
-        linked={snapshot.bindings.length > 0}
+        linked={snapshot.bindings.length > 0 || !!snapshot.projectBindings?.length}
         editing={editing}
         onEdit={(next) => {
           setNotice(null);
@@ -128,14 +140,27 @@ function OssSyncPanel({ environmentId }: { environmentId: EnvironmentId }) {
       />
       {feedback}
       {snapshot.config && !editing ? (
-        <OssSyncThreads
-          environmentId={environmentId}
-          bindings={snapshot.bindings}
-          cloud={snapshot.cloud}
-          pending={pending}
-          run={run}
-          onReset={() => setNotice(null)}
-        />
+        <>
+          {snapshot.projectBindings && (
+            <OssSyncProjects
+              environmentId={environmentId}
+              projects={projects}
+              bindings={snapshot.projectBindings}
+              pending={pending}
+              run={run}
+              onReset={() => setNotice(null)}
+            />
+          )}
+          <OssSyncThreads
+            environmentId={environmentId}
+            projects={projects}
+            bindings={snapshot.bindings}
+            cloud={snapshot.cloud}
+            pending={pending}
+            run={run}
+            onReset={() => setNotice(null)}
+          />
+        </>
       ) : null}
     </>
   );

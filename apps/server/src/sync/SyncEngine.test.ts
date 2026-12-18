@@ -12,6 +12,7 @@ import * as Sqlite from "../persistence/Sqlite.ts";
 import { OssStoreError } from "./OssStore.ts";
 import { type ArchiveStore, type SyncMessage } from "./SyncArchive.ts";
 import { makeEngine } from "./SyncEngine.ts";
+import { SyncThreadError } from "./SyncThreads.ts";
 import { readNotes } from "./SyncNotes.ts";
 
 const config = {
@@ -49,7 +50,7 @@ const setup = Effect.gen(function* () {
     async put(key, data) {
       if (objects.has(key)) throw new OssStoreError({ code: "conflict" });
       objects.set(key, data);
-      if (key.includes("/index/") && faults.timeout) {
+      if ((key.includes("/index/") || key.includes("/项目配置/")) && faults.timeout) {
         faults.timeout = false;
         throw new OssStoreError({ code: "timeout" });
       }
@@ -60,9 +61,13 @@ const setup = Effect.gen(function* () {
     const projectId = ProjectId.make(name);
     const threadId = ThreadId.make(name + "-thread");
     const messages: SyncMessage[] = [];
+    const activity = { busy: false };
     const values = new Map<string, Uint8Array>();
     const engine = yield* makeEngine({
       sql,
+      projects: Effect.sync(() => [
+        { id: projectId, title: "Shared", workspaceRoot: workspace.root },
+      ]),
       projectRoot: () => Effect.succeed(workspace.root),
       secrets: {
         get: (key) => Effect.sync(() => Option.fromNullishOr(values.get(key))),
@@ -77,7 +82,11 @@ const setup = Effect.gen(function* () {
       },
       store: () => store,
       threads: {
-        read: () => Effect.sync(() => ({ projectId, title: "private token: example", messages })),
+        list: () => Effect.sync(() => (messages.length ? [threadId] : [])),
+        read: () =>
+          activity.busy
+            ? Effect.fail(new SyncThreadError({ reason: "busy" }))
+            : Effect.sync(() => ({ projectId, title: "private token: example", messages })),
         apply: (input) =>
           Effect.sync(() => {
             assert.equal(input.projectId, projectId);
@@ -94,9 +103,21 @@ const setup = Effect.gen(function* () {
       auto: true,
       directories: ["report.md"],
     } satisfies OssSyncTarget;
+    const projectTarget = { projectId, mode: "auto" as const };
+    const project = Effect.fn("test.project")(function* (cloudId?: string) {
+      const target = { ...projectTarget, ...(cloudId ? { cloudId } : {}) };
+      const { projectPreview } = yield* engine.run({ type: "projectPreview", target });
+      return yield* engine.run({
+        type: "projectSync",
+        target: { ...target, previewId: projectPreview!.previewId },
+      });
+    });
     const report = path.join(workspace.root, "report.md");
     return {
       ...engine,
+      activity,
+      project,
+      projectTarget,
       target,
       workspace,
       report,
@@ -280,5 +301,184 @@ it.effect("branches a conflicting document and preserves both versions locally",
     );
     assert.equal((yield* a.run({ type: "list" })).cloud?.length, 2);
     assert.equal((yield* b.sync).result, "unchanged");
+  }).pipe(Effect.provide(layer)),
+);
+
+it.effect(
+  "previews, links once across different roots and exchanges only changed project resources",
+  () =>
+    Effect.gen(function* () {
+      const { a, b, objects, fs, sql } = yield* setup;
+      const path = yield* Path.Path;
+      yield* a.save;
+      yield* b.save;
+      yield* fs.makeDirectory(path.join(a.workspace.root, "空目录"));
+      yield* fs.writeFileString(a.report, "quarterly report");
+      a.messages.push(...Array.from({ length: 33 }, (_, i) => message(i)));
+      yield* manageMemory(sql, {
+        projectId: a.target.projectId,
+        action: { type: "create", scope: "project", text: "Prefer weekly reports", pinned: true },
+      });
+      const { projectPreview } = yield* a.run({ type: "projectPreview", target: a.projectTarget });
+      assert.deepEqual(projectPreview, {
+        previewId: projectPreview!.previewId,
+        files: 1,
+        bytes: 16,
+        threads: 1,
+        skipped: 0,
+        memories: 1,
+        conflicts: 0,
+        mode: "full",
+      });
+      assert.equal(objects.size, 0);
+      yield* fs.writeFileString(path.join(a.workspace.root, "新资料.bin"), "more");
+      assert.equal(
+        (yield* Effect.flip(
+          a.run({
+            type: "projectSync",
+            target: { ...a.projectTarget, previewId: projectPreview!.previewId },
+          }),
+        )).reason,
+        "conflict",
+      );
+      assert.equal(objects.size, 0);
+      const first = yield* a.project();
+      assert.equal(first.result, "uploaded");
+      const id = first.projectBindings![0]!.cloudId;
+      assert.equal(objects.size, 6);
+      assert.isTrue(
+        [...objects.keys()].some((k) => k.startsWith("Shared--" + id + "/文件/新资料.bin/")),
+      );
+      for (const [key, data] of objects)
+        assert.notMatch(key + Buffer.from(data).toString(), /private|weekly|quarterly|office/);
+      assert.equal((yield* a.project()).result, "unchanged");
+      const list = yield* b.run({ type: "projectList" });
+      assert.equal(list.cloudProjects?.[0]?.cloudId, id);
+      yield* fs.writeFileString(path.join(b.workspace.root, "local.txt"), "local only");
+      assert.equal((yield* b.project(id)).result, "downloaded");
+      assert.equal(objects.size, 6);
+      assert.deepEqual(a.messages, b.messages);
+      assert.equal(yield* fs.readFileString(b.report), "quarterly report");
+      assert.isTrue(yield* fs.exists(path.join(b.workspace.root, "空目录")));
+      assert.equal((yield* readNotes(sql, b.target))[0]?.text, "Prefer weekly reports");
+      b.messages.push(message(33));
+      yield* fs.writeFileString(b.report, "updated");
+      assert.equal((yield* b.project()).result, "uploaded");
+      assert.equal(objects.size, 10);
+      assert.equal((yield* a.project()).result, "downloaded");
+      assert.deepEqual(a.messages, b.messages);
+      assert.equal(yield* fs.readFileString(a.report), "updated");
+      assert.equal((yield* a.project()).result, "unchanged");
+      assert.equal(objects.size, 10);
+      a.messages.pop();
+      assert.equal((yield* Effect.flip(a.project())).reason, "conflict");
+      assert.equal(a.messages.length, 33);
+    }).pipe(Effect.provide(layer)),
+);
+
+it.effect("preserves conflicting files and refuses incompatible file types before import", () =>
+  Effect.gen(function* () {
+    const { a, b, fs } = yield* setup;
+    yield* a.save;
+    yield* b.save;
+    a.messages.push(message(0));
+    yield* fs.writeFileString(a.report, "base");
+    const id = (yield* a.project()).projectBindings![0]!.cloudId;
+    yield* fs.makeDirectory(b.report);
+    assert.equal((yield* Effect.flip(b.project(id))).reason, "conflict");
+    assert.equal(b.messages.length, 0);
+    yield* fs.remove(b.report);
+    yield* b.project(id);
+    yield* fs.writeFileString(a.report, "office");
+    yield* fs.writeFileString(b.report, "home");
+    yield* a.project();
+    assert.equal((yield* b.project()).projectPreview?.conflicts, 1);
+    assert.equal(yield* fs.readFileString(b.report), "home");
+    const copy = (yield* fs.readDirectory(b.workspace.root)).find((n) =>
+      n.includes(".nexo-conflict-"),
+    );
+    assert.equal(
+      yield* fs.readFileString((yield* Path.Path).join(b.workspace.root, copy!)),
+      "office",
+    );
+    assert.equal((yield* b.project()).result, "unchanged");
+  }).pipe(Effect.provide(layer)),
+);
+
+it.effect(
+  "keeps same-named projects independent, including legacy thread bindings and unlink",
+  () =>
+    Effect.gen(function* () {
+      const { a, b, fs, objects } = yield* setup;
+      yield* a.save;
+      a.messages.push(message(0));
+      yield* fs.writeFileString(a.report, "sample");
+      const legacy = (yield* a.sync).bindings[0]!;
+      const first = yield* a.project();
+      assert.equal(first.bindings[0]?.syncId, legacy.syncId);
+      const id = first.projectBindings![0]!.cloudId;
+      yield* b.save;
+      assert.notEqual((yield* b.project()).projectBindings![0]!.cloudId, id);
+      assert.equal((yield* b.run({ type: "projectList" })).cloudProjects?.length, 2);
+      yield* a.tick;
+      assert.equal((yield* a.save).projectBindings?.[0]?.cloudId, id);
+      const before = objects.size;
+      const cleared = yield* a.run({ type: "projectUnlink", projectId: a.target.projectId });
+      assert.equal(cleared.projectBindings?.length, 0);
+      assert.equal(cleared.bindings[0]?.syncId, legacy.syncId);
+      assert.equal((yield* a.project(id)).result, "downloaded");
+      assert.equal(objects.size, before);
+      assert.equal(a.messages.length, 1);
+    }).pipe(Effect.provide(layer)),
+);
+
+it.effect(
+  "rejects credential files and recovers an uncertain project publish through explicit linking",
+  () =>
+    Effect.gen(function* () {
+      const { a, b, fs, faults, objects } = yield* setup;
+      yield* a.save;
+      yield* fs.writeFileString(a.report, config.recoveryKey);
+      assert.equal((yield* Effect.flip(a.project())).reason, "sensitive");
+      assert.equal(objects.size, 0);
+      yield* fs.writeFileString(a.report, "safe");
+      faults.timeout = true;
+      assert.equal((yield* Effect.flip(a.project())).reason, "timeout");
+      const size = objects.size;
+      assert.equal((yield* Effect.flip(a.project())).reason, "conflict");
+      const id = (yield* a.run({ type: "projectList" })).cloudProjects![0]!.cloudId;
+      yield* a.project(id);
+      assert.equal(objects.size, size);
+      yield* b.run({ type: "save", config: { ...config, recoveryKey: "b".repeat(64) } });
+      assert.equal((yield* Effect.flip(b.project())).reason, "key");
+      b.messages.push(message(0));
+      assert.equal((yield* Effect.flip(b.sync)).reason, "key");
+      assert.equal(objects.size, size);
+    }).pipe(Effect.provide(layer)),
+);
+
+it.effect("catches up a skipped busy thread without accepting divergent edits", () =>
+  Effect.gen(function* () {
+    const { a, b, objects } = yield* setup;
+    yield* a.save;
+    yield* b.save;
+    a.messages.push(message(0));
+    const id = (yield* a.project()).projectBindings![0]!.cloudId;
+    yield* b.project(id);
+    b.activity.busy = true;
+    a.messages.push(message(1));
+    yield* a.project();
+    assert.equal((yield* b.project()).projectPreview?.skipped, 1);
+    assert.equal(b.messages.length, 1);
+    b.activity.busy = false;
+    assert.equal((yield* b.project()).result, "downloaded");
+    assert.deepEqual(a.messages, b.messages);
+    b.messages.push(message(2));
+    a.messages.push(message(3));
+    yield* a.project();
+    const before = objects.size;
+    assert.equal((yield* Effect.flip(b.project())).reason, "conflict");
+    assert.equal(objects.size, before);
+    assert.deepEqual(b.messages.at(-1), message(2));
   }).pipe(Effect.provide(layer)),
 );

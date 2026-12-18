@@ -13,7 +13,7 @@ export function syncFailure(reason: unknown, gt: ReturnType<typeof useGT>) {
     case "notFound":
       return gt`The project, thread or cloud data was not found. Refresh and check the sync location.`;
     case "conflict":
-      return gt`Refresh and check for changes. Unlink all threads before changing the sync location or recovery key.`;
+      return gt`Refresh and check for changes. Unlink all projects and threads before changing the sync location or recovery key.`;
     case "size":
       return gt`The selection exceeds the sync limit. Choose less data.`;
     case "timeout":

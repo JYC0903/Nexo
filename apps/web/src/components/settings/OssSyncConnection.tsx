@@ -40,7 +40,7 @@ export function OssSyncConnection(props: ConnectionProps) {
     <SettingsSection
       id="oss-sync"
       title={gt`Alibaba Cloud OSS`}
-      description={gt`Use the same private bucket, prefix and recovery key on each device. Data is encrypted before upload. OSS storage and requests may incur charges.`}
+      description={gt`Use the same private bucket, prefix and recovery key on each device. Contents are encrypted before upload. OSS storage and requests may incur charges.`}
     >
       {saved && !editing ? (
         <div className="flex flex-wrap items-center justify-between gap-3 p-4">
@@ -190,7 +190,7 @@ function ConnectionEditor({ saved, linked, onEdit, pending, run }: ConnectionPro
         <p className="text-xs text-muted-foreground">{gt`Re-enter both RAM credentials after changing the sync location. Only use a domain you trust.`}</p>
       ) : null}
       {linked ? (
-        <p className="text-xs text-muted-foreground">{gt`Unlink all threads to change the sync location or recovery key.`}</p>
+        <p className="text-xs text-muted-foreground">{gt`Unlink all projects and threads to change the sync location or recovery key.`}</p>
       ) : (
         <div className="space-y-2">
           {moved ? (

@@ -25,6 +25,7 @@ export const layer = Layer.effect(
     const engine = yield* makeEngine({
       secrets: yield* ServerSecretStore,
       sql: yield* SqlClient.SqlClient,
+      projects: projects.listShells(),
       projectRoot: (projectId) =>
         projects
           .getById(projectId)

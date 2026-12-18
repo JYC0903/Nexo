@@ -1,3 +1,6 @@
+import * as NodeFileSystem from "@effect/platform-node/NodeFileSystem";
+import * as FileSystem from "effect/FileSystem";
+import * as SqlClient from "effect/sql/SqlClient";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { assert, it } from "@effect/vitest";
 import {
@@ -27,6 +30,10 @@ import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import { syncProject } from "./ProjectSync.ts";
+import { projectArchive } from "./ProjectArchive.ts";
+import { projectTransfer } from "./ProjectTransfer.ts";
+import type { ArchiveStore } from "./SyncArchive.ts";
 import { makeSyncThreads } from "./SyncThreads.ts";
 
 const modelSelection = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" };
@@ -105,6 +112,7 @@ it.effect("imports and appends text exactly once without running the model", () 
     const projections = yield* ProjectionStore.ProjectionStoreV2;
     const threadId = yield* sync.apply(input);
     assert.equal(yield* sync.apply(input), threadId);
+    assert.deepEqual(yield* sync.list(input.projectId), [threadId]);
     assert.deepEqual((yield* sync.read(threadId)).messages, [...input.messages]);
     const update = { ...input, threadId, baseCount: 2, messages: [...input.messages, next] };
     assert.equal(yield* sync.apply(update), threadId);
@@ -226,4 +234,85 @@ it.effect("preserves more than 2,000 imported messages in the local event store"
       messages.map((m) => m.text),
     );
   }).pipe(Effect.provide(layer)),
+);
+
+it.effect(
+  "imports multiple encrypted conversations into the event store once, even after losing the local mapping",
+  () =>
+    Effect.gen(function* () {
+      const threads = yield* setup;
+      const fs = yield* FileSystem.FileSystem;
+      const workspaceRoot = yield* fs.makeTempDirectoryScoped({ prefix: "nexo-project-" });
+      const { projectId } = input;
+      const config = {
+        bucket: "test-bucket",
+        region: "cn-hangzhou",
+        endpoint: "",
+        prefix: "test/",
+        accessKeyId: "dummy-identifier",
+        accessKeySecret: "dummy-credential",
+        recoveryKey: "b".repeat(64),
+      };
+      const objects = new Map<string, Uint8Array>();
+      const store: ArchiveStore = {
+        list: async (prefix) => [...objects.keys()].filter((key) => key.startsWith(prefix)),
+        get: async (key) => objects.get(key)!,
+        put: async (key, bytes) => {
+          objects.set(key, bytes);
+        },
+      };
+      const deps = {
+        sql: yield* SqlClient.SqlClient,
+        store: () => store,
+        projects: Effect.succeed([{ id: projectId, workspaceRoot, title: "Home" }]),
+        threads,
+      };
+      const cloudId = "2".repeat(32);
+      const title = "Office";
+      const archive = projectArchive(store, config.recoveryKey);
+      const transfer = projectTransfer(archive, cloudId, title, []);
+      yield* Effect.promise(async () =>
+        archive.publish({
+          id: cloudId,
+          title,
+          updatedAt: input.messages[0].createdAt,
+          mode: "full",
+          threads: [
+            await transfer.writeThread("3".repeat(32), "First", input.messages),
+            await transfer.writeThread("4".repeat(32), "Second", [...input.messages, next]),
+          ],
+          memory: await transfer.writeNotes(Buffer.from("[]")),
+          files: [],
+          emptyDirectories: [],
+        }),
+      );
+      const state = { config, bindings: [] };
+      const target = { projectId, cloudId, mode: "auto" as const };
+      const link = Effect.gen(function* () {
+        const preview = yield* syncProject(deps, state, target, true);
+        assert.equal(preview.projectPreview.threads, 2);
+        return yield* syncProject(
+          deps,
+          state,
+          { ...target, previewId: preview.projectPreview.previewId },
+          false,
+        );
+      });
+      yield* link;
+      const retry = yield* link;
+      const linked = { ...state, projects: [retry.link!] };
+      const preview = yield* syncProject(deps, linked, target, true);
+      const result = yield* syncProject(
+        deps,
+        linked,
+        { ...target, previewId: preview.projectPreview.previewId },
+        false,
+      );
+      assert.equal(result.result, "unchanged");
+      const ids = yield* threads.list(projectId);
+      assert.equal(ids.length, 2);
+      const synced = yield* Effect.forEach(ids, threads.read);
+      assert.deepEqual(synced.map((t) => t.messages.length).sort(), [2, 3]);
+      assert.equal(objects.size, 4);
+    }).pipe(Effect.provide(Layer.merge(layer, NodeFileSystem.layer))),
 );

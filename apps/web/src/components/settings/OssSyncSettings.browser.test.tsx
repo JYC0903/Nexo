@@ -46,11 +46,29 @@ const thread = {
   lineage: {},
 };
 const preview = { messages: 4, memories: 1, files: 2, bytes: 2048, gitMismatch: true };
+const projectPreview = {
+  previewId: "b".repeat(64),
+  mode: "git" as const,
+  threads: 2,
+  files: 3,
+  bytes: 4096,
+  memories: 4,
+  skipped: 1,
+  conflicts: 0,
+};
+const projectBinding = {
+  projectId,
+  cloudId: "c".repeat(32),
+  title: "Office",
+  mode: "git" as const,
+  lastSync: time,
+};
 
 function success(overrides: Partial<OssSyncSnapshot> = {}) {
   return Effect.succeed<OssSyncSnapshot>({
     config: location,
     bindings: [],
+    projectBindings: [],
     preview: null,
     cloud: null,
     result: "ok",
@@ -126,6 +144,12 @@ async function chooseProject(screen: Screen) {
   await page.getByRole("option", { name: /Office/ }).click();
 }
 
+async function chooseSyncProject(screen: Screen) {
+  await screen.getByRole("combobox", { name: "Choose a project on this device" }).click();
+  expect(page.getByRole("option", { name: /Other machine/ }).query()).toBeNull();
+  await page.getByRole("option", { name: /Office/ }).click();
+}
+
 async function confirmAction(screen: Screen, name: string) {
   const dialogs = confirmDialogsFor(window);
   const unsubscribe = dialogs.subscribe(() => {});
@@ -145,6 +169,22 @@ it("does not request a snapshot or show credentials without permission", async (
   expect(screen.container.textContent).toContain("requires permission");
   expect(rpc).not.toHaveBeenCalled();
   expect(screen.container.querySelector("input")).toBeNull();
+});
+
+it("keeps thread sync available with servers that do not support project sync", async () => {
+  using rpc = vi.spyOn(ossSync, "run").mockReturnValue(
+    Effect.succeed<OssSyncSnapshot>({
+      config: location,
+      bindings: [],
+      preview: null,
+      cloud: null,
+      result: "ok",
+    }),
+  );
+  await using screen = await render(settings());
+  await expect.element(screen.getByRole("button", { name: "Cloud threads" })).toBeVisible();
+  expect(screen.getByRole("button", { name: "Cloud projects" }).query()).toBeNull();
+  expect(rpc).toHaveBeenCalledOnce();
 });
 
 it("keeps test separate from save, requires backup and discards all secret fields after saving", async () => {
@@ -339,6 +379,9 @@ it("previews a local upload, then requires another preview when options change",
 it("blocks file sync without file permissions or when the path list is too long", async () => {
   using rpc = vi.spyOn(ossSync, "run").mockReturnValue(success());
   await using screen = await render(settings({ files: false }));
+  await chooseSyncProject(screen);
+  await expect.element(screen.getByRole("button", { name: "Preview project" })).toBeDisabled();
+  expect(screen.container.textContent).toContain("Project sync requires permission");
   await screen.getByText("Local report").click();
   await screen.getByRole("button", { name: "Sync options" }).click();
   const paths = screen.getByRole("textbox", { name: /Files and folders/ });
@@ -351,6 +394,116 @@ it("blocks file sync without file permissions or when the path list is too long"
   await paths.fill("");
   await expect.element(showPreview).toBeEnabled();
   expect(rpc).toHaveBeenCalledOnce();
+});
+
+it("invalidates project previews when the file scope changes and confirms only the latest one", async () => {
+  const fresh = { ...projectPreview, previewId: "d".repeat(64), mode: "full" as const };
+  using rpc = vi
+    .spyOn(ossSync, "run")
+    .mockReturnValueOnce(success())
+    .mockReturnValueOnce(success({ projectPreview }))
+    .mockReturnValueOnce(success({ projectPreview: fresh }))
+    .mockReturnValueOnce(
+      success({ projectPreview: fresh, projectBindings: [{ ...projectBinding, mode: "full" }] }),
+    );
+  await using screen = await render(settings());
+  const button = (name: string) => screen.getByRole("button", { name, exact: true });
+  await chooseSyncProject(screen);
+  await button("Preview project").click();
+  expect(rpc.mock.calls.at(-1)?.[1].input).toEqual({
+    type: "projectPreview",
+    target: { projectId, mode: "auto" },
+  });
+  await expect.element(button("Upload project")).toBeVisible();
+  expect(screen.container.textContent).toContain("Busy or unavailable threads skipped: 1");
+  expect(screen.container.textContent).toContain("Ignored files may still sync");
+  await screen.getByRole("combobox", { name: "File scope" }).click();
+  await page.getByRole("option", { name: /Non-code project/ }).click();
+  expect(button("Upload project").query()).toBeNull();
+  await button("Preview project").click();
+  await button("Upload project").click();
+  expect(rpc.mock.calls.slice(2).map((call) => call[1].input)).toEqual([
+    { type: "projectPreview", target: { projectId, mode: "full" } },
+    { type: "projectSync", target: { projectId, mode: "full", previewId: fresh.previewId } },
+  ]);
+  await expect.element(button("Unlink project")).toBeVisible();
+  expect(screen.container.textContent).toContain("Project sync complete");
+});
+
+it("discards a rejected project confirmation and prompts for a fresh preview", async () => {
+  using rpc = vi
+    .spyOn(ossSync, "run")
+    .mockReturnValueOnce(success())
+    .mockReturnValueOnce(success({ projectPreview }))
+    .mockReturnValueOnce(Effect.fail(new OssSyncError({ reason: "conflict" })));
+  await using screen = await render(settings());
+  await chooseSyncProject(screen);
+  const showPreview = screen.getByRole("button", { name: "Preview project" });
+  await showPreview.click();
+  await screen.getByRole("button", { name: "Upload project" }).click();
+  expect(rpc.mock.calls.at(-1)?.[1].input).toEqual({
+    type: "projectSync",
+    target: { projectId, mode: "git", previewId: projectPreview.previewId },
+  });
+  await expect.element(showPreview).toBeEnabled();
+  expect(screen.getByRole("alert").element().textContent).toContain("preview again");
+});
+
+it("links the chosen cloud project once, reuses both IDs and unlinks without touching threads", async () => {
+  const cloudProject = {
+    cloudId: projectBinding.cloudId,
+    title: "Office",
+    mode: "git" as const,
+    threads: 2,
+    files: 3,
+    updatedAt: time,
+  };
+  const linked = {
+    bindings: [binding],
+    projectBindings: [projectBinding],
+    projectPreview: { ...projectPreview, conflicts: 1 },
+  };
+  using rpc = vi
+    .spyOn(ossSync, "run")
+    .mockReturnValueOnce(success({ bindings: [binding] }))
+    .mockReturnValueOnce(
+      success({
+        bindings: [binding],
+        cloudProjects: [{ ...cloudProject, cloudId: "a".repeat(32) }, cloudProject],
+      }),
+    )
+    .mockReturnValueOnce(success({ bindings: [binding], projectPreview }))
+    .mockReturnValueOnce(success(linked))
+    .mockReturnValueOnce(success(linked))
+    .mockReturnValueOnce(success(linked))
+    .mockReturnValueOnce(success({ bindings: [binding] }));
+  await using screen = await render(settings(), { locale: "zh" });
+  const button = (name: string) => screen.getByRole("button", { name, exact: true });
+  await button("云端项目").click();
+  await screen.getByRole("combobox", { name: "选择云端项目" }).click();
+  await page.getByRole("option", { name: /cccccccc/ }).click();
+  expect(screen.container.textContent).toContain("首次同步只下载");
+  await screen.getByRole("combobox", { name: "选择目标项目" }).click();
+  await page.getByRole("option", { name: /Office/ }).click();
+  await button("预览项目").click();
+  await button("下载并绑定").click();
+  expect(screen.container.textContent).toContain("项目同步完成");
+  await button("预览项目").click();
+  expect(screen.container.textContent).toContain("将保留两个版本");
+  await button("立即同步项目").click();
+  await confirmAction(screen, "解除项目绑定");
+  const target = { projectId, cloudId: projectBinding.cloudId, mode: "auto" };
+  const pair = [
+    { type: "projectPreview", target },
+    { type: "projectSync", target: { ...target, previewId: projectPreview.previewId } },
+  ];
+  expect(rpc.mock.calls.slice(1).map((call) => call[1].input)).toEqual([
+    { type: "projectList" },
+    ...pair,
+    ...pair,
+    { type: "projectUnlink", projectId },
+  ]);
+  await expect.element(button("取消关联")).toBeVisible();
 });
 
 it("imports only after preview, then sends both IDs for the link and confirms unlinking", async () => {
@@ -413,6 +566,7 @@ it.each([390, 1280])(
       .spyOn(ossSync, "run")
       .mockReturnValueOnce(success({ config: null }))
       .mockReturnValueOnce(success())
+      .mockReturnValueOnce(success({ projectPreview }))
       .mockReturnValueOnce(success({ preview }));
     await using screen = await render(settings());
     function checkWidth() {
@@ -434,11 +588,16 @@ it.each([390, 1280])(
     checkWidth();
     await screen.getByRole("button", { name: "Save configuration" }).click();
     checkWidth();
+    await chooseSyncProject(screen);
+    await screen.getByRole("button", { name: "Preview project" }).click();
+    await expect.element(screen.getByRole("button", { name: "Upload project" })).toBeVisible();
+    checkWidth();
+    await screen.getByRole("button", { name: "Cancel", exact: true }).click();
     await screen.getByText("Local report").click();
     await screen.getByRole("button", { name: "Sync options" }).click();
     await screen.getByRole("button", { name: "Preview sync" }).click();
     await expect.element(screen.getByRole("button", { name: "Upload thread" })).toBeVisible();
     checkWidth();
-    expect(rpc).toHaveBeenCalledTimes(3);
+    expect(rpc).toHaveBeenCalledTimes(4);
   },
 );

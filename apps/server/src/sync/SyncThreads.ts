@@ -281,5 +281,9 @@ export const makeSyncThreads = Effect.gen(function* () {
     return threadId;
   });
 
-  return { read, apply };
+  const list = (projectId: ProjectId) =>
+    threads
+      .listProjectThreads({ projectId, includeSubagents: false })
+      .pipe(Effect.map((entries) => entries.map(({ id }) => id)));
+  return { read, apply, list };
 });

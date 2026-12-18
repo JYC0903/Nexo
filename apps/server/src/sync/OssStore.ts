@@ -142,7 +142,7 @@ async function failure(response: Response) {
   return new OssStoreError({ code: status >= 500 || status === 429 ? "network" : "response" });
 }
 
-function parsePage(xml: string) {
+function parsePage(xml: string, delimiter?: "/") {
   const keys: string[] = [];
   let truncated: string | undefined;
   let next: string | undefined;
@@ -156,7 +156,7 @@ function parsePage(xml: string) {
   parser.on("doctype", malformed);
   parser.on("opentag", ({ name }) => {
     if (tags.length >= 16 || name.length > 128) malformed();
-    if (tags.length === 1 && name === "Contents") count++;
+    if (tags.length === 1 && (name === "Contents" || name === "CommonPrefixes")) count++;
     tags.push(name);
     value = "";
   });
@@ -168,7 +168,16 @@ function parsePage(xml: string) {
   parser.on("closetag", () => {
     const path = tags.join("/");
     if (path === "ListBucketResult/Contents/Key") keys.push(decodeURIComponent(value));
-    if (path === "ListBucketResult/Contents" && keys.length !== count) malformed();
+    if (path === "ListBucketResult/CommonPrefixes/Prefix") {
+      const directory = decodeURIComponent(value);
+      if (!delimiter || !directory.endsWith(delimiter)) malformed();
+      keys.push(directory);
+    }
+    if (
+      (path === "ListBucketResult/Contents" || path === "ListBucketResult/CommonPrefixes") &&
+      keys.length !== count
+    )
+      malformed();
     if (path === "ListBucketResult/IsTruncated") {
       if (truncated !== undefined) malformed();
       truncated = value.trim();
@@ -238,7 +247,8 @@ export function createOssStore(config: Connection, send: typeof fetch = globalTh
   }
 
   return {
-    async list(relative: string) {
+    maxKeyBytes: 1023 - Buffer.byteLength(prefix),
+    async list(relative: string, delimiter?: "/") {
       const target = prefix + relative;
       if (!validPath(target)) throw new OssStoreError({ code: "config" });
       const results: string[] = [];
@@ -247,8 +257,9 @@ export function createOssStore(config: Connection, send: typeof fetch = globalTh
       do {
         const query =
           (token ? `continuation-token=${encode(token)}&` : "") +
+          (delimiter ? `delimiter=${encode(delimiter)}&` : "") +
           `encoding-type=url&list-type=2&prefix=${encode(target)}`;
-        const page = parsePage((await request("GET", "", query)).toString());
+        const page = parsePage((await request("GET", "", query)).toString(), delimiter);
         for (const key of page.keys) {
           if (!key.startsWith(target) || !validPath(key))
             throw new OssStoreError({ code: "response" });

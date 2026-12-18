@@ -22,6 +22,7 @@ const note = Schema.Struct({
   status: Schema.Literals(["active", "expired", "deleted"]),
 });
 export type SyncNote = typeof note.Type;
+export { message as syncMessage, note as syncNote };
 const manifest = Schema.Struct({
   version: Schema.Literal(1),
   parent: Schema.optionalKey(digest),
@@ -34,7 +35,9 @@ const manifest = Schema.Struct({
   notes: Schema.Array(note),
 });
 export type Manifest = typeof manifest.Type;
-export type ArchiveStore = Pick<ReturnType<typeof createOssStore>, "list" | "get" | "put">;
+export type ArchiveStore = Pick<ReturnType<typeof createOssStore>, "list" | "get" | "put"> & {
+  readonly maxKeyBytes?: number;
+};
 const isPage = Schema.is(Schema.Array(message));
 const isStoreError = Schema.is(OssStoreError);
 const isManifest = Schema.is(manifest);
@@ -67,12 +70,16 @@ function checkManifest(value: unknown, parent: string): Manifest {
   return value;
 }
 
-export function createArchive(store: ArchiveStore, recoveryKey: string) {
+export function archiveCipher(
+  store: ArchiveStore,
+  recoveryKey: string,
+  namespace: "nexo-sync-v1" | "nexo-project-v2",
+) {
   if (!/^[0-9a-f]{64}$/.test(recoveryKey)) throw new OssSyncError({ reason: "key" });
   const subkey = (purpose: string) =>
     NodeCrypto.createHmac("sha256", Buffer.from(recoveryKey, "hex")).update(purpose).digest();
-  const key = subkey("nexo-sync-v1/encryption");
-  const address = subkey("nexo-sync-v1/address");
+  const key = subkey(namespace + "/encryption");
+  const address = subkey(namespace + "/address");
   const id = (data: Uint8Array) =>
     NodeCrypto.createHmac("sha256", address).update(data).digest("hex");
   const seal = (path: string, data: Uint8Array) => {
@@ -102,6 +109,11 @@ export function createArchive(store: ArchiveStore, recoveryKey: string) {
     }
     if (!(await open(path)).equals(data)) throw invalid();
   }
+  return { id, open, write };
+}
+
+export function createArchive(store: ArchiveStore, recoveryKey: string) {
+  const { id, open, write } = archiveCipher(store, recoveryKey, "nexo-sync-v1");
   const blobPath = (hash: string) => "nexo-v1/data/" + hash;
   const readManifest = async (path: string) => {
     const { parent } = parseRevision(path);

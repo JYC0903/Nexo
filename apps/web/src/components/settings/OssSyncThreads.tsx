@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import type { EnvironmentProject } from "@t3tools/client-runtime/state/models";
 import type {
   EnvironmentId,
   OssSyncInput,
@@ -13,7 +14,7 @@ import { useState } from "react";
 import { requestConfirmDialog } from "~/confirmDialog";
 import { useClientSettings } from "~/hooks/useSettings";
 import { formatBytes } from "~/lib/formatBytes";
-import { useProjects, useQuietThreadShells } from "~/state/entities";
+import { useQuietThreadShells } from "~/state/entities";
 import { ossSync } from "~/state/ossSync";
 import { useOlderSettledShelf, useOlderSettledShelfGrowth } from "~/state/olderSettledShelf";
 import { formatDateTimeTimestamp } from "~/timestampFormat";
@@ -43,11 +44,13 @@ type Selection = {
 type ThreadsProps = SyncProps &
   Pick<OssSyncSnapshot, "bindings" | "cloud"> & {
     environmentId: EnvironmentId;
+    projects: readonly EnvironmentProject[];
     onReset: () => void;
   };
 
 export function OssSyncThreads({
   environmentId,
+  projects,
   bindings,
   cloud,
   run,
@@ -56,10 +59,6 @@ export function OssSyncThreads({
 }: ThreadsProps) {
   const gt = useGT();
   const timestampFormat = useClientSettings((settings) => settings.timestampFormat);
-  const projects = useProjects().filter(
-    (project) =>
-      project.environmentId === environmentId && !project.isScratch && !project.archivedAt,
-  );
   const threads = useQuietThreadShells().filter((thread) => thread.environmentId === environmentId);
   const [projectId, setProjectId] = useState<ProjectId | null>(null);
   const [fromCloud, setFromCloud] = useState(false);

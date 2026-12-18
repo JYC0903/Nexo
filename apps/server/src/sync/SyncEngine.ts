@@ -1,7 +1,6 @@
 import {
   OssSyncBinding,
   OssSyncConfig,
-  OssSyncError,
   type OssSyncInput,
   type OssSyncSnapshot,
   type OssSyncTarget,
@@ -13,25 +12,20 @@ import * as Equal from "effect/Equal";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
-import type * as SqlClient from "effect/sql/SqlClient";
+
 import type { ServerSecretStore } from "../auth/ServerSecretStore.ts";
 import { isSensitiveMemory } from "../memory/memoryText.ts";
 import type { ProjectOperationError } from "../project/ProjectService.ts";
-import { OssStoreError } from "./OssStore.ts";
-import {
-  createArchive,
-  historyId,
-  sha,
-  type ArchiveStore,
-  type SyncFile,
-  type SyncMessage,
-} from "./SyncArchive.ts";
+import { fail, failure, io } from "./SyncIO.ts";
+import { createArchive, historyId, sha, type SyncFile, type SyncMessage } from "./SyncArchive.ts";
 import { scanFiles, restoreFile, gitState } from "./SyncFiles.ts";
 import { readNotes, planNotes, applyNotes } from "./SyncNotes.ts";
-import type { makeSyncThreads } from "./SyncThreads.ts";
+import { projectLink, syncProject, type ProjectDeps } from "./ProjectSync.ts";
+import { projectArchive } from "./ProjectArchive.ts";
 
 const stateSchema = Schema.Struct({
   config: OssSyncConfig,
+  projects: Schema.optionalKey(Schema.Array(projectLink)),
   bindings: Schema.Array(
     Schema.Struct({
       ...OssSyncBinding.fields,
@@ -43,13 +37,7 @@ const stateSchema = Schema.Struct({
 });
 type State = typeof stateSchema.Type;
 const slot = "nexo-oss-sync-v1";
-const fail = (reason: OssSyncError["reason"]) => new OssSyncError({ reason });
-const isSyncError = Schema.is(OssSyncError);
-const isStoreError = Schema.is(OssStoreError);
 const decodeState = Schema.decodeEffect(Schema.fromJsonString(stateSchema));
-const failure = (error: unknown) =>
-  isSyncError(error) ? error : isStoreError(error) ? fail(error.code) : fail("storage");
-const io = <T>(task: () => Promise<T>) => Effect.tryPromise({ try: task, catch: failure });
 const location = ({ region, bucket, prefix, endpoint }: OssSyncConfig) => ({
   region,
   bucket,
@@ -60,6 +48,14 @@ const snapshot = (state?: State): OssSyncSnapshot => ({
   config: state ? location(state.config) : null,
   bindings:
     state?.bindings.map(({ links: _links, path: _path, root: _root, ...rest }) => rest) ?? [],
+  projectBindings:
+    state?.projects?.map(({ projectId, cloudId, title, mode, lastSync }) => ({
+      projectId,
+      cloudId,
+      title,
+      mode,
+      lastSync,
+    })) ?? [],
   cloud: null,
   preview: null,
   result: "ok",
@@ -91,13 +87,13 @@ const includesPath = (dirs: readonly string[], name: string) =>
   dirs.some((dir) => dir === name || name.startsWith(dir + "/"));
 const prefixOf = (a: readonly SyncMessage[], b: readonly SyncMessage[]) =>
   a.length <= b.length && historyId(a) === historyId(b.slice(0, a.length));
-export const makeEngine = Effect.fn("OssSync.make")(function* (deps: {
-  secrets: Pick<ServerSecretStore["Service"], "get" | "set" | "remove">;
-  sql: SqlClient.SqlClient;
-  projectRoot: (projectId: ProjectId) => Effect.Effect<string | undefined, ProjectOperationError>;
-  threads: Effect.Success<typeof makeSyncThreads>;
-  store: (config: OssSyncConfig) => ArchiveStore;
-}) {
+export const makeEngine = Effect.fn("OssSync.make")(function* (
+  deps: ProjectDeps & {
+    secrets: Pick<ServerSecretStore["Service"], "get" | "set" | "remove">;
+
+    projectRoot: (projectId: ProjectId) => Effect.Effect<string | undefined, ProjectOperationError>;
+  },
+) {
   const lock = yield* Semaphore.make(1);
   const load = Effect.fn("OssSync.load")(function* () {
     const value = yield* deps.secrets.get(slot);
@@ -160,6 +156,10 @@ export const makeEngine = Effect.fn("OssSync.make")(function* (deps: {
     // Check the key against an existing manifest before writing a new conversation.
     const sample = path ?? heads.values().next().value;
     const verified = sample ? yield* io(() => archive.readManifest(sample)) : undefined;
+    if (!sample) {
+      // A prefix may already contain encrypted projects but no V1 threads.
+      yield* io(() => projectArchive(deps.store(config), config.recoveryKey).list());
+    }
     const remote = path ? verified : undefined;
     const base =
       binding && binding.path !== path
@@ -313,6 +313,7 @@ export const makeEngine = Effect.fn("OssSync.make")(function* (deps: {
     }
     if (!nextPath) return yield* fail("storage");
     const next: State = {
+      ...state,
       config,
       bindings: [
         ...state.bindings.filter((b) => b !== binding),
@@ -359,24 +360,64 @@ export const makeEngine = Effect.fn("OssSync.make")(function* (deps: {
       }
       if (!/^[0-9a-f]{64}$/.test(config.recoveryKey)) return yield* fail("key");
       if (
-        state?.bindings.length &&
+        state &&
+        (state.bindings.length || state.projects?.length) &&
         (state.config.recoveryKey !== config.recoveryKey ||
           state.config.region !== config.region ||
           state.config.bucket !== config.bucket ||
           state.config.prefix !== config.prefix)
       )
         return yield* fail("conflict");
-      const next = { config, bindings: state?.bindings ?? [] };
+      const next = { ...state, config, bindings: state?.bindings ?? [] };
       yield* persist(next);
       return snapshot(next);
     }
     if (!state) return yield* fail("config");
+    if (input.type === "projectList") {
+      const heads = yield* io(() =>
+        projectArchive(deps.store(state.config), state.config.recoveryKey).list(),
+      );
+      const cloudProjects = heads
+        .map(({ data }) => ({
+          cloudId: data.id,
+          title: data.title,
+          mode: data.mode,
+          updatedAt: data.updatedAt,
+          threads: data.threads.length,
+          files: data.files.length,
+        }))
+        .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+      return { ...snapshot(state), cloudProjects };
+    }
+    if (input.type === "projectUnlink") {
+      const next = {
+        ...state,
+        projects: (state.projects ?? []).filter((p) => p.projectId !== input.projectId),
+      };
+      yield* persist(next);
+      return snapshot(next);
+    }
+    if (input.type === "projectPreview" || input.type === "projectSync") {
+      const data = yield* syncProject(deps, state, input.target, input.type === "projectPreview");
+      let current = state;
+      if (data.link) {
+        current = {
+          ...state,
+          projects: [
+            ...(state.projects ?? []).filter((p) => p.projectId !== input.target.projectId),
+            data.link,
+          ],
+        };
+        yield* persist(current);
+      }
+      return { ...snapshot(current), projectPreview: data.projectPreview, result: data.result };
+    }
     if (input.type === "unlink") {
       const next = { ...state, bindings: state.bindings.filter((b) => b.syncId !== input.syncId) };
       yield* persist(next);
       return snapshot(next);
     }
-    if ("target" in input) {
+    if (input.type === "sync" || input.type === "preview") {
       const target = input.target;
       const bound = state.bindings.find(
         (b) => b.syncId === target.syncId || b.threadId === target.threadId,

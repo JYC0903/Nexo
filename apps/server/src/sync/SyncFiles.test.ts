@@ -5,8 +5,9 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeUtil from "node:util";
 import { describe, expect, it } from "@effect/vitest";
+import { OssStoreError } from "./OssStore.ts";
 import { sha } from "./SyncArchive.ts";
-import { gitState, restoreFile, scanFiles } from "./SyncFiles.ts";
+import { gitState, projectFiles, restoreFile, scanFiles } from "./SyncFiles.ts";
 
 const fixture = async () => {
   const dir = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "nexo-sync-files-"));
@@ -156,5 +157,157 @@ describe("selected project materials", () => {
     });
     await NodeFSP.truncate(f.path("reports/b.png"), 64 * 1024 * 1024);
     await expect(scanFiles(f.root, dirs)).rejects.toMatchObject({ reason: "size" });
+  });
+});
+
+async function* chunks(...values: string[]) {
+  for (const value of values) yield Buffer.from(value);
+}
+
+describe("project file sync", () => {
+  it("uses the Git index, not ignore rules, and invalidates a scan after staging", async () => {
+    await using f = await fixture();
+    await expect(projectFiles(f.root, "git", [])).rejects.toMatchObject({ reason: "invalid" });
+    await f.git("init", "-b", "main");
+    await f.write("src/main.ts", "versioned");
+    await f.write(".gitignore", "*.pptx\n");
+    await f.git("add", "--", "src/main.ts", ".gitignore");
+    await f.write("src/main.ts", "modified");
+    for (const name of [
+      "dist/bundle.js",
+      "nested/node_modules/dep/a.js",
+      "target/debug/app",
+      ".pytest_cache/v/cache/nodeids",
+      ".eslintcache",
+      ".env.production",
+      ".ssh/config",
+      "project.key",
+      "draft.ts",
+      "材料/汇报.pptx",
+    ])
+      await f.write(name, "data");
+    const scan = await projectFiles(f.root, "auto", []);
+    expect(scan.mode).toBe("git");
+    expect(scan.entries.map((e) => e.path)).toEqual(["draft.ts", "材料/汇报.pptx"]);
+    expect(scan.accepts("SRC/main.ts")).toBe(false);
+    const subproject = await projectFiles(f.path("src"), "auto", []);
+    expect(subproject.mode).toBe("git");
+    expect(subproject.accepts("main.ts")).toBe(false);
+    expect(subproject.entries).toEqual([]);
+    await expect(
+      scan.restore("src/main.ts", chunks("overwrite"), sha("modified")),
+    ).rejects.toMatchObject({ reason: "invalid" });
+    expect(await NodeFSP.readFile(f.path("src/main.ts"), "utf8")).toBe("modified");
+    await f.git("add", "--", "draft.ts");
+    await expect(Array.fromAsync(scan.read(scan.entries[0]!))).rejects.toMatchObject({
+      reason: "busy",
+    });
+    await expect(scan.restore("draft.ts", chunks("new"), sha("data"))).rejects.toMatchObject({
+      reason: "busy",
+    });
+    expect(await NodeFSP.readFile(f.path("draft.ts"), "utf8")).toBe("data");
+  });
+
+  it("keeps business files, excludes nested projects and refuses links and aliases on restore", async () => {
+    await using f = await fixture();
+    await f.write(".snapshots/video.mp4", "old");
+    await f.write("dist/成果.zip", "zip");
+    await NodeFSP.mkdir(f.path("dist/空目录"));
+    await f.write("空白/.DS_Store", "metadata");
+    await f.write("sub/project/secret.docx", "nested");
+    await f.write("child/private.mp4", "nested via alias");
+    await NodeFSP.symlink(f.root, f.path("../alias"), "junction");
+    await f.write("repo/.git/config", "git");
+    await f.write("repo/plan.txt", "other");
+    await f.write("../private.txt", "outside");
+    await NodeFSP.symlink(f.path("../private.txt"), f.path("link"));
+    await NodeFSP.link(f.path("../private.txt"), f.path("hard"));
+    const scan = await projectFiles(f.root, "auto", [
+      f.path("sub/project"),
+      f.path("../alias/child"),
+      f.path("not-created"),
+    ]);
+    expect(scan.mode).toBe("full");
+    expect(scan.entries.map((e) => e.path)).toEqual([".snapshots/video.mp4", "dist/成果.zip"]);
+    expect(scan.emptyDirectories).toEqual(["dist/空目录", "空白"]);
+    await scan.mkdir("nested/empty");
+    await scan.mkdir("nested/empty");
+    expect(await NodeFSP.readdir(f.path("nested/empty"))).toEqual([]);
+    await expect(scan.mkdir("dist/成果.zip")).rejects.toMatchObject({ reason: "conflict" });
+    for (const path of [
+      ".git/config",
+      "sub/PROJECT/file",
+      "child/private.mp4",
+      "not-created/new",
+      "repo/notes",
+      "hard",
+      "link",
+      "sub/../escape",
+      "../private.txt",
+      "C:/Temp/bad",
+      "a\\b",
+      "dir/NUL.txt",
+      "/abs",
+    ]) {
+      expect(scan.accepts(path)).toBe(false);
+      await expect(scan.mkdir(path)).rejects.toMatchObject({ reason: "invalid" });
+      await expect(scan.restore(path, chunks("bad"))).rejects.toMatchObject({ reason: "invalid" });
+    }
+    await expect(scan.restore("Dist/成果.zip", chunks("changed"))).rejects.toMatchObject({
+      reason: "conflict",
+    });
+    expect(await NodeFSP.readFile(f.path("../private.txt"), "utf8")).toBe("outside");
+  });
+
+  it("streams large files, handles zero bytes and refuses to publish a partial download", async () => {
+    await using f = await fixture();
+    await f.write("a.mov", "header");
+    await f.write("empty", "");
+    const unit = 8 * 1024 * 1024;
+    await NodeFSP.truncate(f.path("a.mov"), unit + 1);
+    const scan = await projectFiles(f.root, "full", []);
+    const received = await Array.fromAsync(scan.read(scan.entries[0]!));
+    expect(received.map((chunk) => chunk.byteLength)).toEqual([unit, 1]);
+    expect(await scan.restore("copies/a.mov", scan.read(scan.entries[0]!))).toBe("written");
+    expect(sha(await NodeFSP.readFile(f.path("copies/a.mov")))).toBe(sha(Buffer.concat(received)));
+    expect(await scan.restore("copies/empty", scan.read(scan.entries[1]!))).toBe("written");
+    expect((await NodeFSP.stat(f.path("copies/empty"))).size).toBe(0);
+    async function* interrupted() {
+      yield Buffer.from("only part");
+      throw new Error("interrupted");
+    }
+    await expect(scan.restore("copies/empty", interrupted(), sha(""))).rejects.toMatchObject({
+      reason: "storage",
+    });
+    async function* offline() {
+      yield Buffer.from("only part");
+      throw new OssStoreError({ code: "network" });
+    }
+    await expect(scan.restore("copies/empty", offline(), sha(""))).rejects.toMatchObject({
+      code: "network",
+    });
+    expect(await NodeFSP.readdir(f.path("copies"))).toHaveLength(2);
+    expect((await NodeFSP.stat(f.path("copies/empty"))).size).toBe(0);
+    await f.write("a.mov", "replaced");
+    await expect(Array.fromAsync(scan.read(scan.entries[0]!))).rejects.toMatchObject({
+      reason: "busy",
+    });
+  });
+
+  it("allows a fast-forward but keeps both copies after concurrent edits", async () => {
+    await using f = await fixture();
+    const scan = await projectFiles(f.root, "full", []);
+    const put = (text: string, base?: string) => scan.restore("draft", chunks(text), base);
+    expect(await put("base")).toBe("written");
+    expect(await put("base")).toBe("unchanged");
+    expect(await put("local", sha("base"))).toBe("written");
+    expect(await put("remote", sha("base"))).toBe("conflict");
+    expect(await put("remote")).toBe("conflict");
+    expect(await NodeFSP.readFile(f.path("draft"), "utf8")).toBe("local");
+    const copy = "draft.nexo-conflict-" + sha("remote").slice(0, 12);
+    expect(await NodeFSP.readFile(f.path(copy), "utf8")).toBe("remote");
+    expect((await projectFiles(f.root, "full", [])).entries).toMatchObject([
+      { path: "draft", size: 5 },
+    ]);
   });
 });

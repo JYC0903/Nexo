@@ -1,0 +1,201 @@
+import { IsoDateTime, NonNegativeInt, OssSyncError } from "@t3tools/contracts";
+import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
+import { archiveCipher, type ArchiveStore } from "./SyncArchive.ts";
+
+const idPattern = /^[a-f0-9]{32}$/;
+const digestPattern = /^[a-f0-9]{64}$/;
+const identifier = Schema.String.check(Schema.isPattern(idPattern));
+const digest = Schema.String.check(Schema.isPattern(digestPattern));
+const projectData = Schema.Struct({
+  id: identifier,
+  title: Schema.String,
+  mode: Schema.Literals(["git", "full"]),
+  updatedAt: IsoDateTime,
+  threads: Schema.Array(
+    Schema.Struct({
+      id: identifier,
+      title: Schema.String,
+      pages: Schema.Array(digest),
+      messages: NonNegativeInt,
+    }),
+  ),
+  files: Schema.Array(
+    Schema.Struct({
+      path: Schema.String,
+      size: NonNegativeInt,
+      sha: digest,
+      chunks: Schema.Array(digest),
+    }),
+  ),
+  emptyDirectories: Schema.optionalKey(Schema.Array(Schema.String)),
+  memory: digest,
+});
+export type ProjectData = typeof projectData.Type;
+export interface ProjectHead {
+  readonly revision: string;
+  readonly data: ProjectData;
+}
+
+const decode = Schema.decodeUnknownOption(
+  Schema.fromJsonString(
+    Schema.Struct({ version: Schema.Literal(2), parent: digest, data: projectData }),
+  ),
+);
+const isData = Schema.is(projectData);
+const root = "0".repeat(64);
+const invalid = () => new OssSyncError({ reason: "response" });
+const conflict = () => new OssSyncError({ reason: "conflict" });
+
+function directory(id: string, title: string) {
+  if (!idPattern.test(id) || !title.isWellFormed()) throw invalid();
+  const name = title
+    .normalize()
+    .replace(/[\p{Cc}\p{Cf}<>:"|?*\\/]/gu, "_")
+    .trim();
+  return (Array.from(name).slice(0, 64).join("") || "项目") + "--" + id + "/";
+}
+
+function relative(path: string) {
+  return (
+    path.isWellFormed() &&
+    !/[\p{Cc}\\]/u.test(path) &&
+    path.split("/").every((part) => part && part !== "." && part !== "..")
+  );
+}
+
+function validate(data: ProjectData) {
+  if (
+    !isData(data) ||
+    new Set(data.threads.map((t) => t.id)).size !== data.threads.length ||
+    data.threads.some((t) => t.pages.length !== Math.ceil(t.messages / 32)) ||
+    data.files.some((f) => f.chunks.length !== Math.ceil(f.size / (8 * 1024 * 1024)))
+  )
+    throw invalid();
+
+  const paths = [...data.files.map((file) => file.path), ...(data.emptyDirectories ?? [])].map(
+    (path) => path.normalize(),
+  );
+  const leaves = new Set(paths.map((path) => path.toUpperCase()));
+  if (paths.length !== leaves.size) throw invalid();
+  const parents = new Map<string, string>();
+  for (const path of paths) {
+    if (!relative(path)) throw invalid();
+    for (let i = path.indexOf("/"); i >= 0; i = path.indexOf("/", i + 1)) {
+      const parent = path.slice(0, i);
+      const folded = parent.toUpperCase();
+      const other = parents.get(folded);
+      if (leaves.has(folded) || (other !== undefined && other !== parent)) throw invalid();
+      parents.set(folded, parent);
+    }
+  }
+}
+
+export function projectArchive(store: ArchiveStore, recoveryKey: string) {
+  const { id: hash, open, write } = archiveCipher(store, recoveryKey, "nexo-project-v2");
+  const verified = new Set<string>();
+
+  function object(id: string, title: string, path: string, digest: string) {
+    if (!relative(path) || !/^(文件|会话|记忆)\//.test(path) || !digestPattern.test(digest))
+      throw invalid();
+    const dir = directory(id, title);
+    const key = dir + path + "/" + digest;
+    // The OSS byte limit includes the user's prefix. Preserve the full relative name in the manifest.
+    if (Buffer.byteLength(key) > (store.maxKeyBytes ?? 1023)) {
+      return dir + "长路径/" + hash(Buffer.from(path)) + "/" + digest;
+    }
+    return key;
+  }
+
+  async function put(id: string, title: string, path: string, data: Uint8Array) {
+    const digest = hash(data);
+    const key = object(id, title, path, digest);
+    if (!verified.has(key)) {
+      await write(key, data);
+      verified.add(key);
+    }
+    return digest;
+  }
+  const get = (id: string, title: string, path: string, digest: string) =>
+    open(object(id, title, path, digest));
+
+  async function directories(id?: string) {
+    const dirs = new Set<string>();
+    for (const key of await store.list("", "/")) {
+      const match = /^[^/]+--([a-f0-9]{32})\//.exec(key);
+      if (match && (id === undefined || match[1] === id)) dirs.add(match[0]);
+    }
+    return dirs;
+  }
+
+  async function read(dir: string, revision?: string): Promise<ProjectHead | undefined> {
+    const prefix = dir + "项目配置/";
+    const children = new Map<string, string>();
+    const revisions = new Map<string, string>();
+    for (const key of await store.list(prefix)) {
+      if (key === prefix) continue;
+      const match = /^([a-f0-9]{64})-([a-f0-9]{64})$/.exec(key.slice(prefix.length));
+      const parent = match?.[1];
+      const next = match?.[2];
+      if (!parent || !next || next === root || revisions.has(next)) throw invalid();
+      if (children.has(parent)) throw conflict();
+      children.set(parent, next);
+      revisions.set(next, parent);
+    }
+    if (!children.size) return undefined;
+    let head = root;
+    let remaining = children.size;
+    while (children.has(head)) {
+      head = children.get(head)!;
+      remaining--;
+    }
+    if (remaining) throw invalid();
+    const selected = revision ?? head;
+    const parent = revisions.get(selected);
+    if (!parent) throw new OssSyncError({ reason: "notFound" });
+    const content = await open(prefix + parent + "-" + selected);
+    const manifest = decode(content.toString());
+    if (Option.isNone(manifest) || manifest.value.parent !== parent) throw invalid();
+    const { data } = manifest.value;
+    validate(data);
+    if (directory(data.id, data.title) !== dir) throw invalid();
+    return { revision: selected, data };
+  }
+
+  async function list(id?: string, revision?: string) {
+    const result = new Map<string, ProjectHead>();
+    for (const dir of await directories(id)) {
+      const head = await read(dir, revision);
+      if (!head) continue;
+      if (result.has(head.data.id)) throw conflict();
+      result.set(head.data.id, head);
+    }
+    return [...result.values()];
+  }
+
+  async function load(id: string, revision?: string) {
+    if (!idPattern.test(id) || (revision !== undefined && !digestPattern.test(revision)))
+      throw invalid();
+    const [head] = await list(id, revision);
+    if (!head) throw new OssSyncError({ reason: "notFound" });
+    return head;
+  }
+
+  async function publish(data: ProjectData, parent?: string): Promise<ProjectHead> {
+    validate(data);
+    const previous = parent ?? root;
+    const content = Buffer.from(JSON.stringify({ version: 2, parent: previous, data }));
+    const revision = hash(content);
+    const [head] = await list(data.id);
+    if (head?.revision === revision) return head;
+    if (head?.revision !== parent || (head && head.data.title !== data.title)) throw conflict();
+    const path = directory(data.id, data.title) + "项目配置/" + previous + "-" + revision;
+    await write(path, content);
+    // Two devices can both pass the preflight. Distinct immutable keys retain both successors.
+    const published = await load(data.id);
+    if (published.revision !== revision) throw conflict();
+    return published;
+  }
+
+  return { list: () => list(), load, publish, put, get, hash };
+}
