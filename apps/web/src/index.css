@@ -2481,6 +2481,13 @@ code {
   vertical-align: top;
 }
 
+/* WebKit otherwise fills the gaps above and below text when a selection crosses cells. */
+@supports (-webkit-hyphens: none) {
+  .chat-markdown :is(th, td) {
+    transform: translate(0);
+  }
+}
+
 .chat-markdown :is(th, td):first-child {
   padding-inline-start: 0;
 }

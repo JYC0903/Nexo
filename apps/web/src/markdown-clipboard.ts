@@ -691,6 +691,15 @@ function tidyMarkdown(markdown: string): string {
 }
 
 export function serializeRenderedMarkdownFragment(container: Node): string {
+  // Don't turn a selected row into a Markdown header. Keep empty columns for spreadsheet paste.
+  const child = container.firstChild;
+  if (child?.nodeName === "TABLE" && !child.nextSibling) {
+    const table = child as HTMLTableElement;
+    if (table.rows.length === 1) {
+      const [row] = tableGrid(table);
+      return row?.map((slot) => slot.text).join("\t") ?? "";
+    }
+  }
   const codeBlock = soleCodeBlock(container);
   if (codeBlock) return (codeBlock.textContent ?? "").replace(/\n$/, "");
   return tidyMarkdown(serializeChildren(container));

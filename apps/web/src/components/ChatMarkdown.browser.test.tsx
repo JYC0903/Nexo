@@ -1336,15 +1336,24 @@ describe("ChatMarkdown copy", () => {
       label: "cells in one row",
       from: "Alice",
       to: "Engineer",
-      text: "| Alice | Engineer |\n| :--- | :---: |",
+      text: "Alice\tEngineer",
       cells: 2,
+    },
+    {
+      label: "one data row with formatting and an empty column",
+      source:
+        "| Type | Note | Team | Owner |\n| --- | --- | --- | --- |\n| Late | | **Sales** | Kim |",
+      from: "Late",
+      to: "Kim",
+      text: "Late\t\tSales\tKim",
+      cells: 4,
     },
     {
       label: "a row whose selection stops at the start of the next row",
       from: "Name",
       to: "Alice",
       skipTo: true,
-      text: "| Name | Role | Score |\n| :--- | :---: | ---: |",
+      text: "Name\tRole\tScore",
       cells: 3,
     },
     {
