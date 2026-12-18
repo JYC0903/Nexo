@@ -12,7 +12,6 @@ import { Button } from "../ui/button";
 import { syncFailure, syncMessage } from "./OssSync.logic";
 import { OssSyncConnection } from "./OssSyncConnection";
 import { OssSyncProjects } from "./OssSyncProjects";
-import { OssSyncThreads } from "./OssSyncThreads";
 import { SettingsPageContainer, SettingsSection } from "./settingsLayout";
 
 export function OssSyncSettings() {
@@ -58,7 +57,7 @@ function OssSyncPanel({ environmentId }: { environmentId: EnvironmentId }) {
           error && typeof error === "object" && "reason" in error ? error.reason : null;
         const message =
           reason === "conflict" && (input.type === "projectPreview" || input.type === "projectSync")
-            ? gt`Check for local or cloud changes and preview again. If this project already exists in OSS, link it from Cloud projects.`
+            ? gt`Check for local or cloud changes, then try again. If this project already exists in OSS, link it from Cloud projects.`
             : syncFailure(reason, gt);
         if (onItemError) onItemError(message);
         else setNotice({ error: true, message });
@@ -139,28 +138,15 @@ function OssSyncPanel({ environmentId }: { environmentId: EnvironmentId }) {
         run={run}
       />
       {feedback}
-      {snapshot.config && !editing ? (
-        <>
-          {snapshot.projectBindings && (
-            <OssSyncProjects
-              environmentId={environmentId}
-              projects={projects}
-              bindings={snapshot.projectBindings}
-              pending={pending}
-              run={run}
-              onReset={() => setNotice(null)}
-            />
-          )}
-          <OssSyncThreads
-            environmentId={environmentId}
-            projects={projects}
-            bindings={snapshot.bindings}
-            cloud={snapshot.cloud}
-            pending={pending}
-            run={run}
-            onReset={() => setNotice(null)}
-          />
-        </>
+      {snapshot.config && !editing && snapshot.projectBindings ? (
+        <OssSyncProjects
+          environmentId={environmentId}
+          projects={projects}
+          bindings={snapshot.projectBindings}
+          pending={pending}
+          run={run}
+          onReset={() => setNotice(null)}
+        />
       ) : null}
     </>
   );
