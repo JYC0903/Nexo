@@ -1,6 +1,6 @@
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- Stream file checksums without retaining large media in memory.
 import * as NodeCrypto from "node:crypto";
-import { OssSyncError } from "@t3tools/contracts";
+import { OssSyncError, type OssProjectProgress, type ProjectId } from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import type { ProjectData, projectArchive } from "./ProjectArchive.ts";
@@ -22,7 +22,17 @@ export function projectTransfer(
   id: string,
   title: string,
   credentials: readonly string[],
+  report?: (progress: OssProjectProgress) => void,
+  projectId?: ProjectId,
 ) {
+  function progress(
+    phase: OssProjectProgress["phase"],
+    current: number,
+    total: number,
+    item: string,
+  ) {
+    if (projectId) report?.({ projectId, phase, current, total, item });
+  }
   const get = (path: string, hash: string) => archive.get(id, title, path, hash);
   const put = (path: string, bytes: Uint8Array) => archive.put(id, title, path, bytes);
   async function notes(hash: string) {
@@ -113,7 +123,9 @@ export function projectTransfer(
     let count = 0;
     let bytes = 0;
     const checksums = new Map<string, string>();
+    let scanned = 0;
     for (const file of cloud.values()) {
+      progress("scan", ++scanned, cloud.size, file.path);
       if (!local.accepts(file.path)) continue;
       const here = entries.get(file.path);
       count++;
@@ -156,7 +168,8 @@ export function projectTransfer(
         directories.delete(path.slice(0, i));
     }
     async function apply() {
-      for (const entry of uploads) {
+      for (const [index, entry] of uploads.entries()) {
+        progress("upload", index + 1, uploads.length, entry.path);
         const hash = NodeCrypto.createHash("sha256");
         const parts: string[] = [];
         const known = new Set(cloud.get(entry.path)?.chunks);
@@ -177,7 +190,8 @@ export function projectTransfer(
         cloud.set(entry.path, { path: entry.path, size: entry.size, chunks: parts, sha });
       }
       for (const path of directories) if (local.accepts(path)) await local.mkdir(path);
-      for (const { file, previous } of downloads) {
+      for (const [index, { file, previous }] of downloads.entries()) {
+        progress("download", index + 1, downloads.length, file.path);
         const result = await local.restore(file.path, chunks(file), previous);
         if (result === "conflict" && (previous || !entries.has(file.path)))
           throw new OssSyncError({ reason: "conflict" });

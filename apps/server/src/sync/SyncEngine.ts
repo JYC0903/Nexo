@@ -1,6 +1,10 @@
 import {
+  type OssProjectBinding,
+  type OssProjectProgress,
+  type OssProjectTarget,
   OssSyncBinding,
   OssSyncConfig,
+  type OssSyncError,
   type OssSyncInput,
   type OssSyncSnapshot,
   type OssSyncTarget,
@@ -36,6 +40,15 @@ const stateSchema = Schema.Struct({
   ),
 });
 type State = typeof stateSchema.Type;
+type ProjectLink = typeof projectLink.Type;
+function withProject(state: State, link: ProjectLink): State {
+  const projects = state.projects ?? [];
+  const existing = projects.find((p) => p.projectId === link.projectId);
+  return {
+    ...state,
+    projects: existing ? projects.map((p) => (p === existing ? link : p)) : [...projects, link],
+  };
+}
 const slot = "nexo-oss-sync-v1";
 const decodeState = Schema.decodeEffect(Schema.fromJsonString(stateSchema));
 const location = ({ region, bucket, prefix, endpoint }: OssSyncConfig) => ({
@@ -49,12 +62,18 @@ const snapshot = (state?: State): OssSyncSnapshot => ({
   bindings:
     state?.bindings.map(({ links: _links, path: _path, root: _root, ...rest }) => rest) ?? [],
   projectBindings:
-    state?.projects?.map(({ projectId, cloudId, title, mode, lastSync }) => ({
-      projectId,
-      cloudId,
-      title,
-      mode,
-      lastSync,
+    state?.projects?.map((project) => ({
+      projectId: project.projectId,
+      cloudId: project.cloudId,
+      title: project.title,
+      mode: project.mode,
+      lastSync: project.lastSync,
+      auto: project.auto ?? false,
+      lastError: project.lastError ?? null,
+      ...(project.threads !== undefined && { threads: project.threads }),
+      ...(project.files !== undefined && { files: project.files }),
+      ...(project.skipped !== undefined && { skipped: project.skipped }),
+      ...(project.conflicts !== undefined && { conflicts: project.conflicts }),
     })) ?? [],
   cloud: null,
   preview: null,
@@ -102,6 +121,81 @@ export const makeEngine = Effect.fn("OssSync.make")(function* (
   });
   const persist = (state: State) =>
     deps.secrets.set(slot, new TextEncoder().encode(JSON.stringify(state)));
+  let active: { status: OssSyncSnapshot; progress: OssProjectProgress } | undefined;
+  const project = Effect.fn("OssSync.runProject")(function* (
+    state: State,
+    target: OssProjectTarget,
+    action: "projectPreview" | "projectSync" | "automatic",
+  ) {
+    const { projectId } = target;
+    const bound = state.projects?.find((p) => p.projectId === projectId);
+    const task: NonNullable<typeof active> = {
+      status: snapshot(state),
+      progress: { projectId, phase: "scan", current: 0, total: 0, item: "" },
+    };
+    active = task;
+    const { accessKeyId, accessKeySecret, recoveryKey } = state.config;
+    const credentials = [accessKeyId, accessKeySecret, recoveryKey];
+    const report = (value: OssProjectProgress) => {
+      const sensitive =
+        credentials.some((secret) => value.item.includes(secret)) || isSensitiveMemory(value.item);
+      const item = sensitive ? "" : value.item.slice(0, 512);
+      const { phase, item: previous, recent = [] } = task.progress;
+      const completed =
+        previous &&
+        previous !== item &&
+        (phase === "threads" || phase === "upload" || phase === "download");
+      task.progress = {
+        ...value,
+        item,
+        recent: completed
+          ? [previous, ...recent.filter((name) => name !== previous)].slice(0, 12)
+          : recent,
+      };
+    };
+    const pause = (lastError: string) =>
+      bound && action !== "projectPreview"
+        ? persist(withProject(state, { ...bound, auto: false, lastError }))
+        : Effect.void;
+    return yield* Effect.gen(function* () {
+      let request = target;
+      if (action === "automatic") {
+        const { projectPreview } = yield* syncProject(deps, state, target, true, report);
+        if (projectPreview.conflicts) return yield* fail("conflict");
+        request = { ...target, previewId: projectPreview.previewId };
+      }
+      // A stopped service may have published to OSS without recording the new revision.
+      // Disarm the next tick before writes and restore the setting only on success.
+      if (bound?.auto && action !== "projectPreview") yield* pause("interrupted");
+      const data = yield* syncProject(deps, state, request, action === "projectPreview", report);
+      const next = data.link ? withProject(state, data.link) : state;
+      if (data.link) yield* persist(next);
+      return { ...snapshot(next), projectPreview: data.projectPreview, result: data.result };
+    }).pipe(
+      Effect.tapError((error) => pause(failure(error).reason)),
+      Effect.ensuring(
+        Effect.sync(() => {
+          active = undefined;
+        }),
+      ),
+    );
+  });
+  const autoProject = Effect.fn("OssSync.autoProject")(function* (queued: OssProjectBinding) {
+    const state = yield* load();
+    const bound = state?.projects?.find((p) => p.projectId === queued.projectId);
+    if (
+      !state ||
+      !bound?.auto ||
+      bound.cloudId !== queued.cloudId ||
+      bound.lastSync !== queued.lastSync
+    )
+      return;
+    yield* project(
+      state,
+      { projectId: bound.projectId, cloudId: bound.cloudId, mode: "auto" },
+      "automatic",
+    );
+  });
   const sync = Effect.fn("OssSync.transfer")(function* (
     state: State,
     target: OssSyncTarget,
@@ -345,12 +439,17 @@ export const makeEngine = Effect.fn("OssSync.make")(function* (
     } satisfies OssSyncSnapshot;
   });
   const execute = Effect.fn("OssSync.execute")(function* (input: OssSyncInput, automatic = false) {
+    if (input.type === "projectProgress" || input.type === "status") {
+      if (!active) return snapshot(yield* load());
+      return input.type === "projectProgress"
+        ? { ...active.status, progress: active.progress }
+        : active.status;
+    }
     if (input.type === "clear") {
       yield* deps.secrets.remove(slot);
       return snapshot();
     }
     const state = yield* load();
-    if (input.type === "status") return snapshot(state);
     if ("config" in input) {
       const config = yield* Effect.try({ try: () => connect(input.config, state), catch: failure });
       const store = yield* Effect.try({ try: () => deps.store(config), catch: failure });
@@ -377,8 +476,10 @@ export const makeEngine = Effect.fn("OssSync.make")(function* (
       const heads = yield* io(() =>
         projectArchive(deps.store(state.config), state.config.recoveryKey).list(),
       );
+      const revisions = new Map(state.projects?.map((p) => [p.cloudId, p.revision]));
       const cloudProjects = heads
-        .map(({ data }) => ({
+        .map(({ data, revision }) => ({
+          hasUpdates: revisions.has(data.id) && revisions.get(data.id) !== revision,
           cloudId: data.id,
           title: data.title,
           mode: data.mode,
@@ -397,20 +498,17 @@ export const makeEngine = Effect.fn("OssSync.make")(function* (
       yield* persist(next);
       return snapshot(next);
     }
+    if (input.type === "projectAuto") {
+      const bound = state.projects?.find((p) => p.projectId === input.projectId);
+      if (!bound) return yield* fail("notFound");
+      if (input.auto && (yield* deps.projectRoot(bound.projectId)) !== bound.root)
+        return yield* fail("conflict");
+      const next = withProject(state, { ...bound, auto: input.auto, lastError: null });
+      yield* persist(next);
+      return snapshot(next);
+    }
     if (input.type === "projectPreview" || input.type === "projectSync") {
-      const data = yield* syncProject(deps, state, input.target, input.type === "projectPreview");
-      let current = state;
-      if (data.link) {
-        current = {
-          ...state,
-          projects: [
-            ...(state.projects ?? []).filter((p) => p.projectId !== input.target.projectId),
-            data.link,
-          ],
-        };
-        yield* persist(current);
-      }
-      return { ...snapshot(current), projectPreview: data.projectPreview, result: data.result };
+      return yield* project(state, input.target, input.type);
     }
     if (input.type === "unlink") {
       const next = { ...state, bindings: state.bindings.filter((b) => b.syncId !== input.syncId) };
@@ -453,12 +551,22 @@ export const makeEngine = Effect.fn("OssSync.make")(function* (
     });
     return { ...snapshot(state), cloud };
   });
-  const run = (input: OssSyncInput, automatic = false) =>
-    execute(input, automatic).pipe(Effect.mapError(failure), lock.withPermits(1));
+  const run = (
+    input: OssSyncInput,
+    automatic = false,
+  ): Effect.Effect<OssSyncSnapshot, OssSyncError> => {
+    const action = execute(input, automatic).pipe(Effect.mapError(failure));
+    return input.type === "projectProgress" || input.type === "status"
+      ? action
+      : lock.withPermits(1)(action);
+  };
   const tick = Effect.gen(function* () {
-    const { bindings } = yield* run({ type: "status" });
+    const { bindings, projectBindings } = yield* run({ type: "status" });
     for (const target of bindings) {
       if (target.auto) yield* run({ type: "sync", target }, true).pipe(Effect.ignore);
+    }
+    for (const target of projectBindings ?? []) {
+      if (target.auto) yield* autoProject(target).pipe(lock.withPermits(1), Effect.ignore);
     }
   });
   return { run, tick };

@@ -1,7 +1,7 @@
 import { IsoDateTime, NonNegativeInt, OssSyncError } from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import { archiveCipher, type ArchiveStore } from "./SyncArchive.ts";
+import { archiveCipher, syncNote, type ArchiveStore } from "./SyncArchive.ts";
 
 const idPattern = /^[a-f0-9]{32}$/;
 const digestPattern = /^[a-f0-9]{64}$/;
@@ -18,6 +18,11 @@ const projectData = Schema.Struct({
       title: Schema.String,
       pages: Schema.Array(digest),
       messages: NonNegativeInt,
+      notes: Schema.optionalKey(Schema.Array(syncNote)),
+      // Positions of the original root-only transcript in the repaired prefix.
+      repair: Schema.optionalKey(
+        Schema.Struct({ positions: Schema.Array(NonNegativeInt), through: NonNegativeInt }),
+      ),
     }),
   ),
   files: Schema.Array(
@@ -68,7 +73,18 @@ function validate(data: ProjectData) {
   if (
     !isData(data) ||
     new Set(data.threads.map((t) => t.id)).size !== data.threads.length ||
-    data.threads.some((t) => t.pages.length !== Math.ceil(t.messages / 32)) ||
+    data.threads.some(
+      ({ pages, messages, repair }) =>
+        pages.length !== Math.ceil(messages / 32) ||
+        (repair &&
+          (!repair.positions.length ||
+            repair.through > messages ||
+            repair.positions.length >= repair.through ||
+            repair.positions.some(
+              (position, index) =>
+                position >= repair.through || position <= (repair.positions[index - 1] ?? -1),
+            ))),
+    ) ||
     data.files.some((f) => f.chunks.length !== Math.ceil(f.size / (8 * 1024 * 1024)))
   )
     throw invalid();

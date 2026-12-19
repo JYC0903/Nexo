@@ -2,6 +2,7 @@ import {
   NonNegativeInt,
   OssProjectBinding,
   ThreadId,
+  type OssProjectProgress,
   type OssProjectTarget,
   type OssSyncBinding,
   type OssSyncConfig,
@@ -16,14 +17,9 @@ import * as Schema from "effect/Schema";
 import type * as SqlClient from "effect/sql/SqlClient";
 import type { ProjectOperationError } from "../project/ProjectService.ts";
 import { projectArchive, type ProjectData } from "./ProjectArchive.ts";
+import { planHistory } from "./ProjectHistory.ts";
 import { encode, projectTransfer } from "./ProjectTransfer.ts";
-import {
-  createArchive,
-  historyId,
-  sha,
-  type ArchiveStore,
-  type SyncMessage,
-} from "./SyncArchive.ts";
+import { createArchive, historyId, sha, type ArchiveStore } from "./SyncArchive.ts";
 import { projectFiles } from "./SyncFiles.ts";
 import { applyNotes, planNotes, readNotes } from "./SyncNotes.ts";
 import type { makeSyncThreads } from "./SyncThreads.ts";
@@ -37,7 +33,12 @@ export const projectLink = Schema.Struct({
   links: Schema.Record(Schema.String, Schema.String),
   conversations: Schema.Record(
     Schema.String,
-    Schema.Struct({ threadId: ThreadId, messages: NonNegativeInt }),
+    Schema.Struct({
+      threadId: ThreadId,
+      messages: NonNegativeInt,
+      links: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
+      memoryRevision: Schema.optionalKey(Schema.String),
+    }),
   ),
 });
 type Link = typeof projectLink.Type;
@@ -51,20 +52,19 @@ export type ProjectDeps = {
     }>,
     ProjectOperationError
   >;
-  threads: Effect.Success<typeof makeSyncThreads>;
+  threads: Pick<Effect.Success<typeof makeSyncThreads>, "list" | "read" | "apply">;
   sql: SqlClient.SqlClient;
   store: (config: OssSyncConfig) => ArchiveStore;
 };
-const prefix = (a: readonly SyncMessage[], b: readonly SyncMessage[]) =>
-  a.length <= b.length && historyId(a) === historyId(b.slice(0, a.length));
-
 export const syncProject = Effect.fn("OssSync.project")(function* (
   deps: ProjectDeps,
   state: { config: OssSyncConfig; bindings: readonly OssSyncBinding[]; projects?: readonly Link[] },
   target: OssProjectTarget,
   preview: boolean,
+  report?: (progress: OssProjectProgress) => void,
 ) {
   const { projectId } = target;
+  report?.({ projectId, phase: "scan", current: 0, total: 0, item: "" });
   const projects = yield* deps.projects;
   const local = projects.find((p) => p.id === projectId && !p.archivedAt);
   if (!local) return yield* fail("invalid");
@@ -116,7 +116,7 @@ export const syncProject = Effect.fn("OssSync.project")(function* (
     files.emptyDirectories.some(sensitive)
   )
     return yield* fail("sensitive");
-  const transfer = projectTransfer(archive, id, title, credentials);
+  const transfer = projectTransfer(archive, id, title, credentials, report, projectId);
   const filePlan = yield* io(() => transfer.planFiles(files, remote, base, pullOnly));
   const scope = { projectId };
   const items = (yield* readNotes(deps.sql, scope)).filter((n) => n.scope === "project");
@@ -149,7 +149,9 @@ export const syncProject = Effect.fn("OssSync.project")(function* (
   const conversations: Record<string, Link["conversations"][string]> = { ...bound?.conversations };
   const available = new Map<string, { threadId: ThreadId; title: string; digest: string }>();
   const skipped = new Set<string>();
+  let scanned = 0;
   for (const threadId of localIds) {
+    report?.({ projectId, phase: "scan", current: ++scanned, total: localIds.size, item: "" });
     const key = mapping.get(threadId) ?? legacy.streamId("thread", projectId, threadId);
     if (pullOnly && !rows.has(key)) continue;
     const localThread = yield* deps.threads
@@ -171,6 +173,43 @@ export const syncProject = Effect.fn("OssSync.project")(function* (
     if (!localIds.has(value.threadId)) skipped.add(key);
   }
   const keys = new Set([...rows.keys(), ...available.keys()]);
+  // Busy conversations can miss several project revisions. Keep their own baseline
+  // until they catch up, without storing plaintext memory text in the local link.
+  const baselines = new Map<string, ReadonlyMap<string, ProjectData["threads"][number]>>();
+  if (base && bound) baselines.set(bound.revision, new Map(base.threads.map((t) => [t.id, t])));
+  const threadPlans = new Map<string, ReturnType<typeof planNotes>>();
+  const noteInputs = [];
+  let threadMemories = 0;
+  for (const key of keys) {
+    if (skipped.has(key)) continue;
+    const localId = available.get(key)?.threadId;
+    const localNotes = localId
+      ? (yield* readNotes(deps.sql, { projectId, threadId: localId })).filter(
+          (n) => n.scope === "thread",
+        )
+      : [];
+    const incomingNotes = rows.get(key)?.notes ?? [];
+    if (incomingNotes.some((n) => n.scope !== "thread")) return yield* fail("invalid");
+    const previous = conversations[key];
+    if (!localNotes.length && !incomingNotes.length && !previous?.links) continue;
+    const revision = previous?.memoryRevision ?? bound?.revision;
+    if (revision && !baselines.has(revision)) {
+      const old = yield* io(() => archive.load(id, revision));
+      baselines.set(revision, new Map(old.data.threads.map((t) => [t.id, t])));
+    }
+    const original = previous && revision ? (baselines.get(revision)?.get(key)?.notes ?? []) : [];
+    const plan = yield* Effect.try({
+      try: () => planNotes(localNotes, original, incomingNotes, previous?.links ?? {}),
+      catch: () => fail("conflict"),
+    });
+    if (plan.notes.some((n) => sensitive(n.text) || isSensitiveMemory(n.text)))
+      return yield* fail("sensitive");
+    threadMemories += (pullOnly ? incomingNotes : plan.notes).filter(
+      (n) => n.status === "active",
+    ).length;
+    threadPlans.set(key, plan);
+    noteInputs.push([key, localNotes]);
+  }
   const previewId = archive.hash(
     encode([
       config.region,
@@ -189,6 +228,7 @@ export const syncProject = Effect.fn("OssSync.project")(function* (
       files.emptyDirectories,
       filePlan.signature,
       items,
+      noteInputs,
       [...available],
       [...skipped],
     ]),
@@ -198,7 +238,9 @@ export const syncProject = Effect.fn("OssSync.project")(function* (
     mode: files.mode,
     files: filePlan.count,
     bytes: filePlan.bytes,
-    memories: (pullOnly ? incoming : notes.notes).filter((n) => n.status === "active").length,
+    memories:
+      threadMemories +
+      (pullOnly ? incoming : notes.notes).filter((n) => n.status === "active").length,
     threads: [...keys].filter((k) => !skipped.has(k)).length,
     skipped: skipped.size,
     conflicts: filePlan.conflicts,
@@ -207,9 +249,18 @@ export const syncProject = Effect.fn("OssSync.project")(function* (
   if (target.previewId !== previewId) return yield* fail("conflict");
 
   let downloaded = filePlan.downloads > 0;
+  let processed = 0;
   for (const key of keys) {
     if (skipped.has(key)) continue;
     const entry = available.get(key);
+    const other = rows.get(key);
+    report?.({
+      projectId,
+      phase: "threads",
+      current: ++processed,
+      total: projectPreview.threads,
+      item: entry?.title ?? other?.title ?? "",
+    });
     const here = entry
       ? yield* deps.threads.read(entry.threadId).pipe(Effect.mapError(() => fail("busy")))
       : undefined;
@@ -221,30 +272,38 @@ export const syncProject = Effect.fn("OssSync.project")(function* (
         entry.title !== here.title)
     )
       return yield* fail("busy");
-    const other = rows.get(key);
     const there = other ? yield* io(() => transfer.messages(other, messages)) : [];
     // A busy thread can lag several project revisions. Only compare to its own last sync.
     const priorCount = conversations[key]?.messages ?? 0;
     if ((entry && messages.length < priorCount) || there.length < priorCount)
       return yield* fail("conflict");
-    if (!prefix(messages, there) && !prefix(there, messages)) return yield* fail("conflict");
+    const plan = planHistory(messages, there, priorCount, here?.legacyIndices ?? [], other?.repair);
+    if (!plan) return yield* fail("conflict");
     let threadId = entry?.threadId;
-    if (other && there.length > messages.length) {
+    if (other && plan.messages.length > messages.length) {
       downloaded = true;
       threadId = yield* deps.threads
         .apply({
           projectId,
           syncId: key,
           title: other.title,
-          messages: there,
+          messages: plan.messages,
           baseCount: messages.length,
+          ...(plan.applyRepair ? { repair: plan.applyRepair } : {}),
           ...(entry ? { threadId: entry.threadId } : {}),
         })
         .pipe(Effect.mapError(() => fail("conflict")));
-    } else if (!pullOnly && here && messages.length > there.length) {
-      rows.set(key, yield* io(() => transfer.writeThread(key, here.title, messages, other)));
     }
-    if (threadId) conversations[key] = { threadId, messages: rows.get(key)?.messages ?? 0 };
+    if (!pullOnly && here && plan.messages.length > there.length) {
+      const next = yield* io(() => transfer.writeThread(key, here.title, plan.messages, other));
+      const repair = plan.publishRepair ?? other?.repair;
+      rows.set(key, { ...other, ...next, ...(repair ? { repair } : {}) });
+    }
+    const row = rows.get(key);
+    const threadPlan = threadPlans.get(key);
+    if (!threadId || !row) return yield* fail("conflict");
+    if (!pullOnly && threadPlan?.notes.length) rows.set(key, { ...row, notes: threadPlan.notes });
+    conversations[key] = { threadId, messages: row.messages };
   }
   const resources = yield* io(() => filePlan.apply());
   const timestamp = DateTime.formatIso(yield* DateTime.now);
@@ -252,6 +311,7 @@ export const syncProject = Effect.fn("OssSync.project")(function* (
   let result: OssSyncSnapshot["result"] =
     !downloaded && revision === bound?.revision ? "unchanged" : "downloaded";
   if (!pullOnly) {
+    report?.({ projectId, phase: "publish", current: 0, total: 0, item: "" });
     const bytes = encode(
       notes.notes.map(({ id, scope, text, pinned, status }) => ({
         id,
@@ -280,7 +340,19 @@ export const syncProject = Effect.fn("OssSync.project")(function* (
     }
   }
   if (!revision) return yield* fail("storage");
-  const links = yield* deps.sql.withTransaction(applyNotes(deps.sql, scope, notes));
+  const currentRevision = revision;
+  const links = yield* deps.sql.withTransaction(
+    Effect.gen(function* () {
+      const projectLinks = yield* applyNotes(deps.sql, scope, notes);
+      for (const [key, plan] of threadPlans) {
+        const entry = conversations[key];
+        if (!entry) return yield* fail("conflict");
+        const mapping = yield* applyNotes(deps.sql, { projectId, threadId: entry.threadId }, plan);
+        conversations[key] = { ...entry, links: mapping, memoryRevision: currentRevision };
+      }
+      return projectLinks;
+    }),
+  );
   const link: Link = {
     projectId,
     root,
@@ -291,6 +363,12 @@ export const syncProject = Effect.fn("OssSync.project")(function* (
     conversations,
     links,
     lastSync: timestamp,
+    auto: bound?.auto ?? false,
+    lastError: null,
+    threads: projectPreview.threads,
+    files: projectPreview.files,
+    skipped: projectPreview.skipped,
+    conflicts: projectPreview.conflicts,
   };
   return { projectPreview, result, link };
 });

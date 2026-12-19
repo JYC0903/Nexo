@@ -1002,6 +1002,9 @@ it.effect("authorizes OSS settings, conversation access and local file writes in
     });
     const chat = yield* clientWith(...basic);
     const project = { projectId: target.projectId, mode: "auto" as const };
+    expect(yield* Effect.flip(chat[method]({ type: "projectProgress" }))).toMatchObject({
+      requiredPermission: AuthFilesystemReadScope,
+    });
     expect(
       yield* Effect.flip(chat[method]({ type: "projectPreview", target: project })),
     ).toMatchObject({
@@ -1013,6 +1016,14 @@ it.effect("authorizes OSS settings, conversation access and local file writes in
     const reader = yield* clientWith(...basic, AuthFilesystemReadScope);
     expect(
       yield* Effect.flip(reader[method]({ type: "projectSync", target: project })),
+    ).toMatchObject({
+      requiredPermission: AuthFilesystemWriteScope,
+    });
+    expect((yield* reader[method]({ type: "projectProgress" })).result).toBe("ok");
+    expect(
+      yield* Effect.flip(
+        reader[method]({ type: "projectAuto", projectId: target.projectId, auto: true }),
+      ),
     ).toMatchObject({
       requiredPermission: AuthFilesystemWriteScope,
     });

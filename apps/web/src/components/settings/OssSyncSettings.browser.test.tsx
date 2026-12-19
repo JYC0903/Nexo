@@ -16,7 +16,7 @@ import { environmentSession } from "~/state/session";
 import { confirmDialogsFor } from "~/confirmDialog";
 import { ossSync } from "~/state/ossSync";
 import { localEnvironmentIdAtom } from "~/state/primaryEnvironment";
-import { environmentProjects } from "~/state/projects";
+import { environmentProjects, projectEnvironment } from "~/state/projects";
 import { act, render, type Screen } from "../../../test/render";
 import "~/index.css";
 import { OssSyncSettings } from "./OssSyncSettings";
@@ -300,16 +300,17 @@ it("links the chosen cloud project once, reuses both IDs and keeps only project 
   const button = (name: string) => screen.getByRole("button", { name, exact: true });
   expect(screen.getByRole("heading", { name: "同步会话" }).query()).toBeNull();
   await button("云端项目").click();
-  await page.getByRole("radio", { name: /cccccccc/ }).click();
+  await page.getByRole("checkbox", { name: /cccccccc/ }).click();
   expect(screen.container.textContent).toContain("首次同步只下载");
-  await page.getByRole("radio", { name: /Office.*\/work/ }).click();
+  await expect.element(button("下载并绑定")).toBeDisabled();
+  await screen.getByRole("combobox").click();
+  await page.getByRole("option", { name: /Office.*\/work/ }).click();
   expect(button("预览项目").query()).toBeNull();
   await button("下载并绑定").click();
-  await expect.element(button("同步所选项目（1）")).toBeVisible();
-  expect(screen.container.textContent).toContain("项目同步完成");
+  await expect.element(screen.getByText(/项目同步完成/)).toBeVisible();
+  await page.getByRole("checkbox", { name: /cccccccc/ }).click();
   await button("同步所选项目（1）").click();
-  await expect.element(button("完成")).toBeVisible();
-  await button("完成").click();
+  await button("本地项目").click();
   await confirmAction(screen, "解除项目绑定");
   const target = { projectId, cloudId: projectBinding.cloudId, mode: "auto" };
   const pair = [
@@ -341,11 +342,125 @@ it("keeps linked cloud projects visible with a linked marker", async () => {
     );
   await using screen = await render(settings());
   await screen.getByRole("button", { name: "Cloud projects", exact: true }).click();
-  const radio = screen.getByRole("radio", { name: /Office/ });
-  await expect.element(radio).toBeVisible();
-  await expect.element(radio).toBeDisabled();
+  const linked = screen.getByRole("checkbox", { name: /Office/ });
+  await expect.element(linked).toBeVisible();
+  await expect.element(linked).toBeEnabled();
   expect(screen.container.textContent).toContain("Already linked");
   expect(rpc).toHaveBeenCalledTimes(2);
+});
+
+it("matches an unambiguous project only after confirmation and safely creates the remaining folders in one batch", async () => {
+  const remote = {
+    title: "Home",
+    cloudId: "d".repeat(32),
+    mode: "full" as const,
+    threads: 3,
+    files: 1,
+    updatedAt: time,
+  };
+  const cloudProjects = [
+    remote,
+    { ...remote, title: "资料", cloudId: "e".repeat(32) },
+    { ...remote, title: "../Other", cloudId: "f".repeat(32) },
+  ];
+  using create = vi.spyOn(projectEnvironment.create, "run").mockImplementation((_, { input }) =>
+    Effect.succeed({
+      id: input.projectId,
+      workspaceRoot: input.workspaceRoot,
+      title: input.title,
+      createdAt: time,
+      updatedAt: time,
+      defaultModelSelection: null,
+      deletedAt: null,
+      scripts: [],
+    }),
+  );
+  using rpc = vi
+    .spyOn(ossSync, "run")
+    .mockReturnValueOnce(success())
+    .mockReturnValueOnce(success({ cloudProjects }))
+    .mockReturnValue(success({ projectPreview, result: "downloaded" }));
+  await using screen = await render(settings());
+  await screen.getByRole("button", { name: "Cloud projects", exact: true }).click();
+  await screen.getByRole("checkbox", { name: "Select all" }).click();
+  await expect.element(screen.getByText("/home", { exact: true })).toBeVisible();
+  const download = screen.getByRole("button", { name: "Download and link" });
+  await expect.element(download).toBeDisabled();
+  await screen.getByLabelText("Parent folder").fill("/tmp/data");
+  const folder = screen.getByLabelText("Folder path").nth(0);
+  await folder.fill("/tmp/data/project-ffffffff");
+  await expect.element(download).toBeDisabled();
+  await folder.fill("/work");
+  await expect.element(download).toBeDisabled();
+  await folder.fill("/tmp/data/资料");
+  expect(create).not.toHaveBeenCalled();
+  expect(rpc).toHaveBeenCalledTimes(2);
+  await download.click();
+  await expect.element(screen.getByRole("checkbox", { name: "Select all" })).not.toBeChecked();
+  expect(rpc).toHaveBeenCalledTimes(8);
+  const added = create.mock.calls.map((call) => call[1].input);
+  expect(added.map((p) => p.workspaceRoot)).toEqual([
+    "/tmp/data/资料",
+    "/tmp/data/project-ffffffff",
+  ]);
+  expect(added.every((p) => p.createWorkspaceRootIfMissing)).toBe(true);
+  const ids = [homeId, ...added.map((p) => p.projectId)];
+  expect(rpc.mock.calls.slice(2).map((call) => call[1].input)).toEqual(
+    cloudProjects.flatMap(({ cloudId }, index) => {
+      const target = { projectId: ids[index], cloudId, mode: "auto" };
+      return [
+        { type: "projectPreview", target },
+        { type: "projectSync", target: { ...target, previewId: projectPreview.previewId } },
+      ];
+    }),
+  );
+});
+
+it("reuses the created project after the first download fails", async () => {
+  const remote = {
+    title: "Report",
+    cloudId: "e".repeat(32),
+    mode: "full" as const,
+    threads: 1,
+    files: 0,
+    updatedAt: time,
+  };
+  // Simulate the project appearing in the local catalog before the retry.
+  using create = vi.spyOn(projectEnvironment.create, "run").mockReturnValue(
+    Effect.succeed({
+      id: homeId,
+      workspaceRoot: "/home",
+      title: "Home",
+      createdAt: time,
+      updatedAt: time,
+      defaultModelSelection: null,
+      deletedAt: null,
+      scripts: [],
+    }),
+  );
+  using rpc = vi
+    .spyOn(ossSync, "run")
+    .mockReturnValueOnce(success())
+    .mockReturnValueOnce(success({ cloudProjects: [remote] }))
+    .mockReturnValueOnce(Effect.fail(new OssSyncError({ reason: "network" })))
+    .mockReturnValue(success({ projectPreview, result: "downloaded" }));
+  await using screen = await render(settings());
+  await screen.getByRole("button", { name: "Cloud projects", exact: true }).click();
+  const row = screen.getByRole("checkbox", { name: /Report/ });
+  await row.click();
+  await screen.getByLabelText("Folder path").fill("/tmp/report");
+  const download = screen.getByRole("button", { name: "Download and link" });
+  await download.click();
+  await expect.element(screen.getByRole("alert")).toBeVisible();
+  await expect.element(row).toBeChecked();
+  await download.click();
+  await expect.element(row).not.toBeChecked();
+  expect(create).toHaveBeenCalledOnce();
+  expect(rpc.mock.calls[2]?.[1].input).toEqual(rpc.mock.calls[3]?.[1].input);
+  expect(rpc.mock.calls.at(-1)?.[1].input).toMatchObject({
+    type: "projectSync",
+    target: { projectId: homeId, cloudId: remote.cloudId },
+  });
 });
 
 it("shows localized failure guidance without displaying raw diagnostics", async () => {
@@ -400,3 +515,36 @@ it.each([390, 1280])(
     expect(rpc).toHaveBeenCalledTimes(4);
   },
 );
+
+it("enables automatic sync only on the chosen link and shows progress independently of transfers", async () => {
+  const linked = { ...projectBinding, auto: true };
+  using rpc = vi
+    .spyOn(ossSync, "run")
+    .mockReturnValueOnce(success({ projectBindings: [projectBinding] }))
+    .mockReturnValueOnce(success({ projectBindings: [linked] }))
+    .mockReturnValueOnce(
+      success({
+        projectBindings: [linked],
+        progress: {
+          projectId,
+          phase: "threads",
+          current: 2,
+          total: 3,
+          item: "Chapter 2",
+          recent: ["Chapter 1"],
+        },
+      }),
+    )
+    .mockReturnValue(success({ projectBindings: [projectBinding] }));
+  await using screen = await render(settings());
+  const toggle = screen.getByRole("switch", { name: "Automatic sync for Office" });
+  await toggle.click();
+  expect(rpc.mock.calls.at(-1)?.[1].input).toEqual({ type: "projectAuto", projectId, auto: true });
+  await expect.element(toggle).toBeChecked();
+  await expect.element(screen.getByText("Chapter 2")).toBeVisible();
+  await screen.getByText("Recently processed").click();
+  await expect.element(screen.getByText("Chapter 1")).toBeVisible();
+  await toggle.click();
+  await expect.element(toggle).not.toBeChecked();
+  expect(rpc.mock.calls.at(-1)?.[1].input).toEqual({ type: "projectAuto", projectId, auto: false });
+});

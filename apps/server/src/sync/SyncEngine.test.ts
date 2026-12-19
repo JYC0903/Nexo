@@ -2,6 +2,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import { ProjectId, ThreadId, type OssSyncTarget } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -36,7 +37,7 @@ const setup = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const objects = new Map<string, Uint8Array>();
-  const faults = { timeout: false, offline: false };
+  const faults = { timeout: false, offline: false, beforePublish: () => Promise.resolve() };
   const store: ArchiveStore = {
     async get(key) {
       const value = objects.get(key);
@@ -50,9 +51,12 @@ const setup = Effect.gen(function* () {
     async put(key, data) {
       if (objects.has(key)) throw new OssStoreError({ code: "conflict" });
       objects.set(key, data);
-      if ((key.includes("/index/") || key.includes("/项目配置/")) && faults.timeout) {
-        faults.timeout = false;
-        throw new OssStoreError({ code: "timeout" });
+      if (key.includes("/index/") || key.includes("/项目配置/")) {
+        await faults.beforePublish();
+        if (faults.timeout) {
+          faults.timeout = false;
+          throw new OssStoreError({ code: "timeout" });
+        }
       }
     },
   };
@@ -86,12 +90,18 @@ const setup = Effect.gen(function* () {
         read: () =>
           activity.busy
             ? Effect.fail(new SyncThreadError({ reason: "busy" }))
-            : Effect.sync(() => ({ projectId, title: "private token: example", messages })),
+            : Effect.sync(() => ({
+                projectId,
+                title: "private token: example",
+                messages,
+                legacyIndices: messages.flatMap((m, i) => (m.role === "user" ? [i] : [])),
+              })),
         apply: (input) =>
           Effect.sync(() => {
             assert.equal(input.projectId, projectId);
             assert.equal(input.baseCount, messages.length);
-            messages.push(...input.messages.slice(input.baseCount));
+            if (input.repair) messages.splice(0, messages.length, ...input.messages);
+            else messages.push(...input.messages.slice(input.baseCount));
             return threadId;
           }),
       },
@@ -118,6 +128,7 @@ const setup = Effect.gen(function* () {
       activity,
       project,
       projectTarget,
+      setAuto: (auto: boolean) => engine.run({ type: "projectAuto", projectId, auto }),
       target,
       workspace,
       report,
@@ -480,5 +491,177 @@ it.effect("catches up a skipped busy thread without accepting divergent edits", 
     assert.equal((yield* Effect.flip(b.project())).reason, "conflict");
     assert.equal(objects.size, before);
     assert.deepEqual(b.messages.at(-1), message(2));
+  }).pipe(Effect.provide(layer)),
+);
+
+it.effect(
+  "polls only opted-in projects, reports live progress and pauses after an uncertain publish",
+  () =>
+    Effect.gen(function* () {
+      const { a, b, objects, faults, fs } = yield* setup;
+      yield* a.save;
+      yield* b.save;
+      a.messages.push(message(0));
+      assert.equal((yield* Effect.flip(a.setAuto(true))).reason, "notFound");
+      const first = (yield* a.project()).projectBindings![0]!;
+      assert.isFalse(first.auto);
+      yield* b.project(first.cloudId);
+      const before = objects.size;
+      a.messages.push(message(1));
+      yield* a.tick;
+      assert.equal(objects.size, before);
+      yield* a.setAuto(true);
+      yield* fs.writeFileString(a.report, "safe");
+      const started = Promise.withResolvers<void>();
+      const release = Promise.withResolvers<void>();
+      faults.beforePublish = () => {
+        started.resolve();
+        return release.promise;
+      };
+      const running = yield* Effect.forkChild(a.tick);
+      yield* Effect.promise(() => started.promise);
+      const live = yield* a.run({ type: "projectProgress" });
+      assert.equal(live.progress?.projectId, first.projectId);
+      assert.equal(live.progress?.phase, "publish");
+      assert.deepEqual(live.progress?.recent, ["report.md"]);
+      assert.isTrue(live.projectBindings?.[0]?.auto);
+      assert.isNull(live.projectBindings?.[0]?.lastError);
+      assert.notInclude(JSON.stringify(live), a.workspace.root);
+      assert.notInclude(JSON.stringify(live), config.recoveryKey);
+      assert.isUndefined((yield* a.run({ type: "status" })).progress);
+      release.resolve();
+      yield* Fiber.join(running);
+      const complete = yield* a.run({ type: "projectProgress" });
+      assert.isUndefined(complete.progress);
+      assert.isTrue(complete.projectBindings?.[0]?.auto);
+      assert.equal(complete.projectBindings?.[0]?.threads, 1);
+      const after = objects.size;
+      assert.isAbove(after, before);
+      yield* a.tick;
+      assert.equal(objects.size, after);
+      yield* b.setAuto(true);
+      yield* b.tick;
+      assert.deepEqual(b.messages, a.messages);
+
+      a.messages.push(message(2));
+      faults.timeout = true;
+      yield* a.tick;
+      const failed = yield* a.run({ type: "projectProgress" });
+      assert.isUndefined(failed.progress);
+      assert.isFalse(failed.projectBindings?.[0]?.auto);
+      assert.equal(failed.projectBindings?.[0]?.lastError, "timeout");
+      const published = objects.size;
+      a.messages.push(message(3));
+      yield* a.tick;
+      assert.equal(objects.size, published);
+      assert.isNull((yield* a.project()).projectBindings?.[0]?.lastError);
+      yield* b.tick;
+      assert.deepEqual(b.messages, a.messages);
+      yield* b.setAuto(false);
+      a.messages.push(message(4));
+      yield* a.project();
+      yield* b.tick;
+      assert.equal(b.messages.length, 4);
+      yield* b.setAuto(true);
+      yield* b.run({ type: "projectUnlink", projectId: b.target.projectId });
+      yield* b.tick;
+      assert.equal(b.messages.length, 4);
+    }).pipe(Effect.provide(layer)),
+);
+
+it.effect(
+  "repairs a legacy user-only project on both machines without accepting divergent edits",
+  () =>
+    Effect.gen(function* () {
+      const { a, b, objects } = yield* setup;
+      yield* a.save;
+      yield* b.save;
+      a.messages.push(message(0), message(2));
+      const id = (yield* a.project()).projectBindings![0]!.cloudId;
+      yield* b.project(id);
+      a.messages.splice(1, 0, message(1));
+      a.messages.push(message(3));
+      assert.equal((yield* a.project()).result, "uploaded");
+      assert.equal((yield* b.project()).result, "downloaded");
+      assert.deepEqual(b.messages, a.messages);
+      const after = objects.size;
+      assert.equal((yield* b.project()).result, "unchanged");
+      assert.equal(objects.size, after);
+      b.messages[2] = { ...message(2), text: "different question" };
+      assert.equal((yield* Effect.flip(b.project())).reason, "conflict");
+      assert.equal(objects.size, after);
+    }).pipe(Effect.provide(layer)),
+);
+
+it.effect(
+  "keeps synced memories scoped to the corresponding local conversation on each machine",
+  () =>
+    Effect.gen(function* () {
+      const { a, b, sql, objects } = yield* setup;
+      yield* a.save;
+      yield* b.save;
+      a.messages.push(message(0), message(1));
+      yield* manageMemory(sql, {
+        projectId: a.target.projectId,
+        threadId: a.target.threadId,
+        action: { type: "create", scope: "thread", text: "Weekly digest", pinned: true },
+      });
+      const sent = yield* a.project();
+      assert.equal(sent.projectPreview?.memories, 1);
+      yield* b.project(sent.projectBindings![0]!.cloudId);
+      const [note] = yield* readNotes(sql, b.target);
+      assert.equal(note?.scope, "thread");
+      assert.equal(note?.text, "Weekly digest");
+      assert.isEmpty(yield* readNotes(sql, b.projectTarget));
+      yield* manageMemory(sql, {
+        projectId: b.target.projectId,
+        threadId: b.target.threadId,
+        action: {
+          type: "edit",
+          id: note!.id,
+          revision: note!.revision,
+          text: "Monthly digest",
+          pinned: false,
+        },
+      });
+      yield* b.project();
+      a.activity.busy = true;
+      assert.equal((yield* a.project()).projectPreview?.skipped, 1);
+      assert.equal((yield* readNotes(sql, a.target))[0]?.text, "Weekly digest");
+      a.activity.busy = false;
+      yield* a.project();
+      const back = yield* readNotes(sql, a.target);
+      assert.lengthOf(back, 1);
+      assert.equal(back[0]?.text, "Monthly digest");
+      assert.isFalse(back[0]?.pinned);
+      const after = objects.size;
+      assert.equal((yield* a.project()).result, "unchanged");
+      assert.equal(objects.size, after);
+    }).pipe(Effect.provide(layer)),
+);
+
+it.effect("keeps turns uploaded by the recipient before the source repairs missing replies", () =>
+  Effect.gen(function* () {
+    const { a, b, objects } = yield* setup;
+    yield* a.save;
+    yield* b.save;
+    a.messages.push(message(0), message(2));
+    const id = (yield* a.project()).projectBindings![0]!.cloudId;
+    yield* b.project(id);
+    b.messages.push(message(4), message(5));
+    yield* b.project();
+    a.messages.splice(1, 0, message(1));
+    a.messages.push(message(3));
+    yield* a.project();
+    yield* b.project();
+    assert.deepEqual(
+      a.messages,
+      Array.from({ length: 6 }, (_, i) => message(i)),
+    );
+    assert.deepEqual(b.messages, a.messages);
+    const count = objects.size;
+    yield* a.project();
+    yield* b.project();
+    assert.equal(objects.size, count);
   }).pipe(Effect.provide(layer)),
 );

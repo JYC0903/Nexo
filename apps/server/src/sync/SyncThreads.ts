@@ -8,6 +8,7 @@ import {
   isListedThreadLineage,
   isRuntimeModeAbove,
   type OrchestrationV2DomainEvent,
+  type OrchestrationV2TurnItem,
   type OrchestratorMcpImportedMessage,
   type ProjectId,
   ProviderInstanceId,
@@ -31,6 +32,7 @@ import * as TurnItemPositionStore from "../orchestration-v2/TurnItemPositionStor
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import type { ProjectData } from "./ProjectArchive.ts";
 
 export class SyncThreadError extends Schema.TaggedError<SyncThreadError>()("SyncThreadError", {
   reason: Schema.String,
@@ -47,6 +49,8 @@ interface ApplyInput {
   readonly title: string;
   readonly messages: ReadonlyArray<OrchestratorMcpImportedMessage>;
   readonly baseCount: number;
+  readonly handoffId?: string;
+  readonly repair?: NonNullable<ProjectData["threads"][number]["repair"]>;
 }
 
 const changed = () => new SyncThreadError({ reason: "The conversation changed. Sync again." });
@@ -68,12 +72,12 @@ export const makeSyncThreads = Effect.gen(function* () {
   const load = Effect.fn("SyncThreads.load")(function* (threadId: ThreadId) {
     const records = yield* threads.getThreadRecords(
       threadId,
-      ["messages", "runs", "runtimeRequests"],
+      ["messages", "runs", "runtimeRequests", "nodes"],
       {
         messageRoles: ["user", "assistant"],
       },
     );
-    const { thread, runs } = records;
+    const { thread, runs, nodes } = records;
     if (
       thread.archivedAt != null ||
       thread.deletedAt != null ||
@@ -107,9 +111,13 @@ export const makeSyncThreads = Effect.gen(function* () {
         )
         .map((run) => [run.id, run.rootNodeId]),
     );
+    // Assistant messages live on child nodes of the run's root; compare by root ownership.
+    const nodeRoots = new Map(nodes.map((node) => [node.id, node.rootNodeId]));
     // Only root dialogue crosses machines. In particular do not serialize provider state,
     // tool calls, reasoning, files, other users' messages, or synthetic automation prompts.
     const messages: OrchestratorMcpImportedMessage[] = [];
+    const legacyIndices: number[] = [];
+    const messageIds: string[] = [];
     for (const m of records.messages) {
       if (
         m.streaming ||
@@ -129,17 +137,23 @@ export const makeSyncThreads = Effect.gen(function* () {
       if (
         m.runId === null
           ? m.nodeId !== null
-          : !roots.has(m.runId) || (m.nodeId !== null && roots.get(m.runId) !== m.nodeId)
+          : !roots.has(m.runId) ||
+            (m.nodeId !== null &&
+              m.nodeId !== roots.get(m.runId) &&
+              nodeRoots.get(m.nodeId) !== roots.get(m.runId))
       )
         continue;
+      if (m.runId === null || m.nodeId === null || m.nodeId === roots.get(m.runId))
+        legacyIndices.push(messages.length);
+      messageIds.push(m.id);
       messages.push({ role: m.role, text: m.text, createdAt: DateTime.formatIso(m.createdAt) });
     }
-    return { thread, runs, messages };
+    return { thread, runs, messages, legacyIndices, messageIds };
   });
 
   const read = Effect.fn("SyncThreads.read")(function* (threadId: ThreadId) {
-    const { thread, messages } = yield* load(threadId);
-    return { title: thread.title, projectId: thread.projectId, messages };
+    const { thread, messages, legacyIndices } = yield* load(threadId);
+    return { title: thread.title, projectId: thread.projectId, messages, legacyIndices };
   });
 
   const create = Effect.fn("SyncThreads.create")(function* (input: ApplyInput) {
@@ -167,7 +181,7 @@ export const makeSyncThreads = Effect.gen(function* () {
       source: {
         environmentId: EnvironmentId.make("nexo-sync"),
         threadId: ThreadId.make(input.syncId),
-        handoffId: "sync-v1",
+        handoffId: input.handoffId ?? "sync-v1",
       },
       projectId: input.projectId,
       title: input.title,
@@ -198,37 +212,76 @@ export const makeSyncThreads = Effect.gen(function* () {
     }
 
     const sequence = yield* sink.latestSequence({ threadId });
-    const { thread, runs, messages } = yield* load(threadId);
+    const { thread, runs, messages, messageIds } = yield* load(threadId);
     // Recheck the complete prefix locally. A retried download after an interrupted
     // bookkeeping write may already have landed, but divergent history is never replaced.
+    if (thread.projectId !== input.projectId) return yield* changed();
+    const matches = (m: OrchestratorMcpImportedMessage, i: number) => {
+      const other = input.messages[i];
+      return m.role === other?.role && m.text === other.text && m.createdAt === other.createdAt;
+    };
+    if (messages.length === input.messages.length && messages.every(matches)) return threadId;
+    const { repair } = input;
+    const inserted = repair ? repair.through - repair.positions.length : 0;
     if (
-      thread.projectId !== input.projectId ||
-      messages.some((m, i) => {
-        const other = input.messages[i];
-        return (
-          !other ||
-          m.role !== other.role ||
-          m.text !== other.text ||
-          m.createdAt !== other.createdAt
-        );
-      })
+      messages.length !== input.baseCount ||
+      (repair &&
+        (thread.historyOrigin !== "v1_import" ||
+          inserted <= 0 ||
+          repair.positions.length > messages.length)) ||
+      !messages.every((m, i) => matches(m, repair?.positions[i] ?? i + inserted))
     )
       return yield* changed();
-    if (messages.length === input.messages.length) return threadId;
-    if (messages.length !== input.baseCount) return yield* changed();
 
     const now = yield* DateTime.now;
     const last = runs.at(-1);
-    const events: OrchestrationV2DomainEvent[] = input.messages
-      .slice(input.baseCount)
-      .flatMap((message, index) =>
-        importedMessageEvents({
+    const events: OrchestrationV2DomainEvent[] = [];
+    let nextIndex = input.baseCount;
+    const append = (message: OrchestratorMcpImportedMessage) =>
+      events.push(
+        ...importedMessageEvents({
           prefix: "nexo-sync",
           threadId,
-          index: input.baseCount + index,
+          index: nextIndex++,
           message,
         }),
       );
+    let reflow = 0;
+    if (repair) {
+      const { turnItems } = yield* threads.getThreadRecords(threadId, ["turnItems"], {
+        turnItemTypes: ["user_message", "assistant_message"],
+      });
+      const native = turnItems.findIndex((item) => item.runId !== null);
+      const imported = native < 0 ? turnItems : turnItems.slice(0, native);
+      if (
+        imported.length < repair.positions.length ||
+        imported.some(
+          (item, i) =>
+            (item.type !== "user_message" && item.type !== "assistant_message") ||
+            item.messageId !== messageIds[i],
+        )
+      )
+        return yield* changed();
+
+      // Keep the imported ids. Move only the run-less prefix within its original
+      // range, interleaving the missing replies ahead of any native runs.
+      const retain = (item: OrchestrationV2TurnItem) =>
+        events.push({
+          id: EventId.make(`nexo-sync:restore:${sequence}:${item.id}`),
+          threadId,
+          type: "turn-item.updated",
+          occurredAt: now,
+          payload: item,
+        });
+      let prior = 0;
+      for (let i = 0; i < repair.through; i++) {
+        if (repair.positions[prior] === i) retain(imported[prior++]!);
+        else append(input.messages[i]!);
+      }
+      for (const item of imported.slice(prior)) retain(item);
+      reflow = imported.length + inserted;
+    }
+    for (const message of input.messages.slice(input.baseCount + inserted)) append(message);
     const items = events.flatMap((e) => (e.type === "turn-item.updated" ? [e.payload] : []));
     // The first run on an imported conversation already consumes its run-less history.
     // A resumed local provider session instead needs the newly arrived suffix once.
@@ -266,12 +319,13 @@ export const makeSyncThreads = Effect.gen(function* () {
         if ((yield* sink.latestSequence({ threadId })) !== sequence) return false;
         // Reserve positions within the same transaction as the events. The default
         // run-less slot (zero) would render this suffix before every local turn.
-        for (const item of items) {
+        for (const [index, item] of items.entries()) {
           yield* positions.allocate({
             threadId,
             turnItemId: item.id,
             runId: null,
-            runOrdinal: last?.ordinal ?? 0,
+            runOrdinal: index < reflow ? 0 : (last?.ordinal ?? 0),
+            moveToEnd: index < reflow,
           });
         }
         return true;
@@ -281,9 +335,27 @@ export const makeSyncThreads = Effect.gen(function* () {
     return threadId;
   });
 
+  const remove = Effect.fn("SyncThreads.remove")(function* (threadId: ThreadId) {
+    const { thread } = yield* threads.getThreadRecords(threadId, []);
+    if (thread.deletedAt !== null) return;
+    const now = yield* DateTime.now;
+    yield* sink.write({
+      events: [
+        {
+          id: EventId.make(`nexo-sync:delete:${threadId}`),
+          threadId,
+          type: "thread.deleted",
+          providerInstanceId: thread.providerInstanceId,
+          occurredAt: now,
+          payload: { ...thread, deletedAt: now, updatedAt: now },
+        },
+      ],
+    });
+  });
+
   const list = (projectId: ProjectId) =>
     threads
       .listProjectThreads({ projectId, includeSubagents: false })
       .pipe(Effect.map((entries) => entries.map(({ id }) => id)));
-  return { read, apply, list };
+  return { read, apply, remove, list };
 });

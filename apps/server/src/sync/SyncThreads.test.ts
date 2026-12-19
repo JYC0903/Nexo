@@ -13,6 +13,7 @@ import {
   RunId,
   TurnItemId,
   MessageId,
+  NodeId,
 } from "@t3tools/contracts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as Effect from "effect/Effect";
@@ -33,6 +34,7 @@ import * as ServerSettings from "../serverSettings.ts";
 import { syncProject } from "./ProjectSync.ts";
 import { projectArchive } from "./ProjectArchive.ts";
 import { projectTransfer } from "./ProjectTransfer.ts";
+import { planHistory } from "./ProjectHistory.ts";
 import type { ArchiveStore } from "./SyncArchive.ts";
 import { makeSyncThreads } from "./SyncThreads.ts";
 
@@ -215,6 +217,133 @@ it.effect("blocks active threads and hands off only the new suffix to the next n
     assert.equal(handoff?.toProviderThreadId, providerThreadId);
     assert.equal(handoff?.history?.messages.length, 1);
     assert.equal(handoff?.history?.messages[0]?.text, input.messages[1].text);
+  }).pipe(Effect.provide(layer)),
+);
+
+it.effect("reads assistant replies stored on child nodes of the root run", () =>
+  Effect.gen(function* () {
+    const sync = yield* setup;
+    const sink = yield* EventSink.EventSinkV2;
+    const threadId = ThreadId.make("native-answer");
+    const startedAt = DateTime.makeUnsafe(input.messages[0].createdAt);
+    const answeredAt = DateTime.makeUnsafe(input.messages[1].createdAt);
+    const rootNodeId = NodeId.make("node:root");
+    const answerNodeId = NodeId.make("node:answer");
+    const thread = Fixtures.makeThread(threadId, startedAt, { projectId: input.projectId });
+    const run = Fixtures.makeRun(threadId, RunId.make("run:answer"), startedAt, { rootNodeId });
+    const user = Fixtures.makeMessage(threadId, run.userMessageId, startedAt, {
+      runId: run.id,
+      nodeId: rootNodeId,
+      role: "user",
+      text: input.messages[0].text,
+    });
+    const answer = Fixtures.makeMessage(threadId, MessageId.make("answer"), answeredAt, {
+      runId: run.id,
+      nodeId: answerNodeId,
+      role: "assistant",
+      text: input.messages[1].text,
+    });
+    yield* sink.write({
+      events: [
+        Fixtures.threadCreatedEvent("create", thread),
+        Fixtures.nodeUpdatedEvent(
+          "root",
+          Fixtures.makeNode(threadId, rootNodeId, startedAt, {
+            runId: run.id,
+            kind: "root_turn",
+            status: "completed",
+          }),
+        ),
+        Fixtures.nodeUpdatedEvent(
+          "answer-node",
+          Fixtures.makeNode(threadId, answerNodeId, answeredAt, {
+            runId: run.id,
+            parentNodeId: rootNodeId,
+            rootNodeId,
+            kind: "assistant_message",
+            status: "completed",
+          }),
+        ),
+        Fixtures.runEvent("completed", "run.created", run),
+        Fixtures.messageUpdatedEvent("user", user),
+        Fixtures.messageUpdatedEvent("answer", answer),
+      ],
+    });
+    const transcript = yield* sync.read(threadId);
+    assert.deepEqual(transcript.messages, [...input.messages]);
+    assert.deepEqual(transcript.legacyIndices, [0]);
+  }).pipe(Effect.provide(layer)),
+);
+
+it.effect("repairs a root-only import in place without losing a native continuation", () =>
+  Effect.gen(function* () {
+    const sync = yield* setup;
+    const sink = yield* EventSink.EventSinkV2;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const sparse = [input.messages[0], next];
+    const fixed = [...input.messages, next, { ...input.messages[1], text: "Refresh the cookie." }];
+    const repair = planHistory(fixed, sparse, 2, [0, 2])?.publishRepair;
+    assert.deepEqual(repair, { positions: [0, 2], through: 4 });
+    const threadId = yield* sync.apply({ ...input, messages: sparse });
+    const before = yield* projections.getThreadProjection(threadId);
+    const now = DateTime.makeUnsafe("2026-10-01T09:04:00.000Z");
+    const run = Fixtures.makeRun(threadId, RunId.make("run:home"), now, {
+      providerThreadId: ProviderThreadId.make("home-provider"),
+    });
+    const message = Fixtures.makeMessage(threadId, run.userMessageId, now, {
+      runId: run.id,
+      role: "user",
+      text: "Continue here",
+    });
+    yield* sink.write({
+      events: [
+        Fixtures.runEvent("home", "run.created", run),
+        Fixtures.messageUpdatedEvent("home-message", message),
+        Fixtures.turnItemUpdatedEvent("home-item", {
+          ...Fixtures.makeDynamicToolItem(threadId, TurnItemId.make("home"), now, {
+            runId: run.id,
+          }),
+          type: "user_message",
+          messageId: message.id,
+          inputIntent: "turn_start",
+          createdBy: "user",
+          creationSource: "web",
+          text: message.text,
+          attachments: [],
+        }),
+      ],
+    });
+    const local = yield* sync.read(threadId);
+    assert.equal(
+      planHistory(local.messages, [...fixed, next], 2, local.legacyIndices, repair),
+      undefined,
+    );
+    const plan = planHistory(local.messages, fixed, 2, local.legacyIndices, repair);
+    assert.isDefined(plan?.applyRepair);
+    const update = {
+      ...input,
+      threadId,
+      baseCount: 3,
+      messages: plan!.messages,
+      repair: plan!.applyRepair!,
+    };
+    assert.equal(yield* sync.apply(update), threadId);
+    assert.equal(yield* sync.apply(update), threadId);
+    const after = yield* projections.getThreadProjection(threadId);
+    assert.deepEqual(
+      after.turnItems.map((item) => item.type),
+      ["user_message", "assistant_message", "user_message", "assistant_message", "user_message"],
+    );
+    assert.equal(after.turnItems[0]?.id, before.turnItems[0]?.id);
+    assert.equal(after.turnItems[2]?.id, before.turnItems[1]?.id);
+    assert.equal(after.turnItems[4]?.runId, run.id);
+    assert.deepEqual((yield* sync.read(threadId)).messages, [...fixed, local.messages[2]]);
+    assert.equal(after.contextHandoffs.length, 1);
+    assert.deepEqual(
+      after.contextHandoffs[0]?.history?.messages.map((m) => m.text),
+      fixed.map((m) => m.text),
+    );
+    assert.deepEqual(yield* sync.list(input.projectId), [threadId]);
   }).pipe(Effect.provide(layer)),
 );
 

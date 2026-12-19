@@ -9,24 +9,21 @@ import type {
   OssSyncSnapshot,
 } from "@t3tools/contracts";
 import { useGT } from "gt-react";
-import { CheckIcon } from "lucide-react";
 import { useState } from "react";
 
 import { requestConfirmDialog } from "~/confirmDialog";
 import { useClientSettings } from "~/hooks/useSettings";
-import { cn } from "~/lib/utils";
+import { useQuietThreadShells } from "~/state/entities";
 import { ossSync } from "~/state/ossSync";
 import { formatDateTimeTimestamp } from "~/timestampFormat";
 
-import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
-import { Checkbox } from "../ui/checkbox";
-import { Input } from "../ui/input";
-import { MiddleTruncate } from "../ui/middle-truncate";
 import { RefreshIcon } from "../ui/refresh-icon";
 import { Toggle, ToggleGroup } from "../ui/toggle-group";
-import type { RunOssSync } from "./OssSync.logic";
-import { syncMessage } from "./OssSync.logic";
+import { Switch } from "../ui/switch";
+import { LocalProjectPicker, type ProjectOption } from "./OssSyncProjectPicker";
+import { OssSyncCloud } from "./OssSyncCloud";
+import { syncMessage, syncFailure, type RunOssSync } from "./OssSync.logic";
 import { SettingsSection } from "./settingsLayout";
 
 type ProjectProps = {
@@ -36,272 +33,18 @@ type ProjectProps = {
   onReset: () => void;
 };
 
-type ProjectOption = {
-  id: ProjectId;
-  title: string;
-  detail: string;
-  badge?: string | undefined;
-  meta?: string | undefined;
-  unavailable?: boolean | undefined;
-  binding?: OssProjectBinding | undefined;
-};
-
 type BatchRow = {
   id: ProjectId;
   title: string;
   status: "pending" | "running" | "done" | "error";
   message?: string | undefined;
+  summary?: OssSyncSnapshot["projectPreview"];
 };
 
 type Batch = {
   rows: BatchRow[];
   running: boolean;
 };
-
-function filterOptions<T extends { title: string; detail: string }>(
-  options: readonly T[],
-  query: string,
-) {
-  const needle = query.trim().toLowerCase();
-  return needle
-    ? options.filter(
-        (item) =>
-          item.title.toLowerCase().includes(needle) || item.detail.toLowerCase().includes(needle),
-      )
-    : options;
-}
-
-function RadioProjectPicker<Id extends string>({
-  label,
-  options,
-  value,
-  onChange,
-  disabled,
-}: {
-  label: string;
-  options: readonly {
-    id: Id;
-    title: string;
-    detail: string;
-    badge?: string | undefined;
-    disabled?: boolean | undefined;
-  }[];
-  value: Id | null;
-  onChange: (value: Id) => void;
-  disabled: boolean;
-}) {
-  const gt = useGT();
-  const [query, setQuery] = useState("");
-  const visible = filterOptions(options, query);
-
-  return (
-    <div className="space-y-2">
-      {options.length > 3 && (
-        <Input
-          type="search"
-          size="sm"
-          aria-label={gt`Search projects`}
-          placeholder={gt`Search projects...`}
-          value={query}
-          disabled={disabled}
-          onChange={(event) => setQuery(event.target.value)}
-        />
-      )}
-      <div
-        role="radiogroup"
-        aria-label={label}
-        className="max-h-64 divide-y divide-border/50 overflow-y-auto overscroll-contain rounded-lg border border-border/60 bg-background/60"
-      >
-        {visible.length ? (
-          visible.map((option) => {
-            const selected = option.id === value;
-            return (
-              <button
-                key={option.id}
-                type="button"
-                role="radio"
-                aria-checked={selected}
-                disabled={disabled || option.disabled}
-                className={cn(
-                  "flex w-full items-start gap-3 px-3 py-2 text-start outline-none transition-colors hover:bg-muted/50 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-64",
-                  selected && "bg-primary/5",
-                )}
-                onClick={() => onChange(option.id)}
-              >
-                <span
-                  aria-hidden
-                  className={cn(
-                    "mt-0.5 flex size-4 shrink-0 items-center justify-center rounded-full border",
-                    selected ? "border-primary bg-primary text-primary-foreground" : "border-input",
-                  )}
-                >
-                  {selected && <CheckIcon className="size-3" strokeWidth={3} />}
-                </span>
-                <span className="min-w-0 flex-1 space-y-0.5">
-                  <span className="flex min-w-0 items-center gap-2">
-                    <span className="truncate text-sm font-medium" dir="auto">
-                      {option.title}
-                    </span>
-                    {option.badge && (
-                      <Badge variant="outline" size="sm">
-                        {option.badge}
-                      </Badge>
-                    )}
-                  </span>
-                  <span className="block text-xs text-muted-foreground">
-                    <MiddleTruncate value={option.detail} className="max-w-full" />
-                  </span>
-                </span>
-              </button>
-            );
-          })
-        ) : (
-          <p className="px-3 py-3 text-sm text-muted-foreground">{gt`No matching projects.`}</p>
-        )}
-      </div>
-    </div>
-  );
-}
-
-function LocalProjectPicker({
-  label,
-  options,
-  checked,
-  onChange,
-  onUnlink,
-  disabled,
-}: {
-  label: string;
-  options: readonly ProjectOption[];
-  checked: ReadonlySet<ProjectId>;
-  onChange: (value: ReadonlySet<ProjectId>) => void;
-  onUnlink: (binding: OssProjectBinding) => void;
-  disabled: boolean;
-}) {
-  const gt = useGT();
-  const [query, setQuery] = useState("");
-  const visible = filterOptions(options, query);
-  const selectable = visible.filter((option) => !option.unavailable);
-  const selectedVisible = selectable.filter((option) => checked.has(option.id)).length;
-  const allSelected = selectable.length > 0 && selectedVisible === selectable.length;
-
-  function toggleVisible() {
-    const next = new Set(checked);
-    for (const option of selectable) {
-      if (allSelected) next.delete(option.id);
-      else next.add(option.id);
-    }
-    onChange(next);
-  }
-
-  function toggleOne(id: ProjectId) {
-    const next = new Set(checked);
-    if (next.has(id)) next.delete(id);
-    else next.add(id);
-    onChange(next);
-  }
-
-  return (
-    <div className="space-y-2">
-      {options.length > 3 && (
-        <Input
-          type="search"
-          size="sm"
-          aria-label={gt`Search projects`}
-          placeholder={gt`Search projects...`}
-          value={query}
-          disabled={disabled}
-          onChange={(event) => setQuery(event.target.value)}
-        />
-      )}
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <label className="flex items-center gap-2 text-xs text-muted-foreground">
-          <Checkbox
-            aria-label={gt`Select all`}
-            checked={allSelected}
-            indeterminate={selectedVisible > 0 && !allSelected}
-            disabled={disabled || !selectable.length}
-            onCheckedChange={() => toggleVisible()}
-          />
-          {gt`Select all`}
-        </label>
-        {checked.size > 0 && (
-          <div className="flex items-center gap-2 text-xs text-muted-foreground">
-            <span>
-              {gt`Selected`} {checked.size}
-            </span>
-            <Button
-              size="xs"
-              variant="ghost"
-              disabled={disabled}
-              onClick={() => onChange(new Set())}
-            >{gt`Select none`}</Button>
-          </div>
-        )}
-      </div>
-      <div
-        role="group"
-        aria-label={label}
-        className="max-h-64 divide-y divide-border/50 overflow-y-auto overscroll-contain rounded-lg border border-border/60 bg-background/60"
-      >
-        {visible.length ? (
-          visible.map((option) => {
-            const selected = !option.unavailable && checked.has(option.id);
-            return (
-              <div
-                key={option.id}
-                className={cn("flex items-start gap-2 px-3 py-2", selected && "bg-primary/5")}
-              >
-                <label
-                  className={cn(
-                    "flex min-w-0 flex-1 items-start gap-3",
-                    option.unavailable ? "cursor-default" : "cursor-pointer",
-                  )}
-                >
-                  <Checkbox
-                    aria-label={option.title}
-                    className="mt-0.5"
-                    checked={selected}
-                    disabled={disabled || option.unavailable}
-                    onCheckedChange={() => toggleOne(option.id)}
-                  />
-                  <span className="min-w-0 flex-1 space-y-0.5">
-                    <span className="flex min-w-0 items-center gap-2">
-                      <span className="truncate text-sm font-medium" dir="auto">
-                        {option.title}
-                      </span>
-                      {option.badge && (
-                        <Badge variant="outline" size="sm">
-                          {option.badge}
-                        </Badge>
-                      )}
-                    </span>
-                    <span className="block text-xs text-muted-foreground">
-                      <MiddleTruncate value={option.detail} className="max-w-full" />
-                    </span>
-                    {option.meta && (
-                      <span className="block text-xs text-muted-foreground">{option.meta}</span>
-                    )}
-                  </span>
-                </label>
-                {option.binding && (
-                  <Button
-                    size="xs"
-                    variant="destructive-outline"
-                    disabled={disabled}
-                    onClick={() => onUnlink(option.binding!)}
-                  >{gt`Unlink project`}</Button>
-                )}
-              </div>
-            );
-          })
-        ) : (
-          <p className="px-3 py-3 text-sm text-muted-foreground">{gt`No matching projects.`}</p>
-        )}
-      </div>
-    </div>
-  );
-}
 
 function BatchPanel({ batch, onDone }: { batch: Batch; onDone: () => void }) {
   const gt = useGT();
@@ -316,6 +59,13 @@ function BatchPanel({ batch, onDone }: { batch: Batch; onDone: () => void }) {
             <p className="font-medium" dir="auto">
               {row.title}
             </p>
+            {row.summary && (
+              <p className="text-xs text-muted-foreground">
+                {gt`Threads ${{ threads: row.summary.threads }} · Files ${{ files: row.summary.files }}`}
+                {" · "}
+                {gt`Threads skipped ${{ skipped: row.summary.skipped }} · Conflicts ${{ conflicts: row.summary.conflicts }}`}
+              </p>
+            )}
             {row.status === "error" ? (
               <p role="alert" className="text-xs text-destructive">
                 {row.message}
@@ -346,55 +96,6 @@ function BatchPanel({ batch, onDone }: { batch: Batch; onDone: () => void }) {
   );
 }
 
-function CloudDownload({
-  pending,
-  run,
-  remote,
-  project,
-  permitted,
-  onDone,
-}: {
-  pending: OssSyncInput["type"] | null;
-  run: RunOssSync;
-  remote: { cloudId: string; title: string; mode: "git" | "full" };
-  project: EnvironmentProject;
-  permitted: boolean;
-  onDone: () => void;
-}) {
-  const gt = useGT();
-  const busy = pending !== null;
-  const target: OssProjectTarget = {
-    projectId: project.id,
-    cloudId: remote.cloudId as OssProjectBinding["cloudId"],
-    mode: "auto",
-  };
-
-  async function download() {
-    const previewed = await run({ type: "projectPreview", target });
-    const preview = previewed?.projectPreview;
-    if (!preview) return;
-    const result = await run({
-      type: "projectSync",
-      target: { ...target, mode: "auto", previewId: preview.previewId },
-    });
-    if (result) onDone();
-  }
-
-  return (
-    <div className="flex justify-end">
-      <Button
-        size="sm"
-        disabled={!permitted || busy || !project.workspaceRoot}
-        onClick={() => void download()}
-      >
-        {pending === "projectPreview" || pending === "projectSync"
-          ? gt`Syncing…`
-          : gt`Download and link`}
-      </Button>
-    </div>
-  );
-}
-
 export function OssSyncProjects({
   projects,
   bindings,
@@ -406,18 +107,34 @@ export function OssSyncProjects({
   const gt = useGT();
   const timestampFormat = useClientSettings((settings) => settings.timestampFormat);
   const { environmentId, run, onReset, pending } = props;
-  const [cloudId, setCloudId] = useState<string | null>(null);
-  const [destinationId, setDestinationId] = useState<ProjectId | null>(null);
+  const [cloudVersion, setCloudVersion] = useState(0);
+  const [cloudBusy, setCloudBusy] = useState(false);
   const [checked, setChecked] = useState<ReadonlySet<ProjectId>>(new Set());
   const [batch, setBatch] = useState<Batch | null>(null);
   const [cloud, setCloud] = useState<OssSyncSnapshot["cloudProjects"] | null>(null);
   const fromCloud = cloud !== null;
-  const busy = pending !== null || batch?.running === true;
-  const available = (cloud ?? []).filter(
-    (item) => !bindings.some((link) => link.cloudId === item.cloudId),
-  );
-  const remote = available.find((item) => item.cloudId === cloudId);
+  const busy = pending !== null || batch?.running === true || cloudBusy;
   const byId = new Map(bindings.map((link) => [link.projectId, link]));
+  const changed = new Set<ProjectId>();
+  for (const thread of useQuietThreadShells()) {
+    if (
+      thread.environmentId !== environmentId ||
+      thread.archivedAt ||
+      thread.deletedAt ||
+      thread.linkOrigin ||
+      thread.delegatedFrom ||
+      thread.workflowRun
+    )
+      continue;
+    const link = byId.get(thread.projectId);
+    if (
+      link &&
+      [thread.latestUserMessageAt, thread.latestRun?.completedAt].some(
+        (at) => at && Date.parse(at) > Date.parse(link.lastSync),
+      )
+    )
+      changed.add(thread.projectId);
+  }
   const permissionTarget: OssProjectTarget = {
     projectId: projects[0]?.id ?? bindings[0]?.projectId ?? ProjectId.make("project-sync"),
     mode: "auto",
@@ -432,7 +149,11 @@ export function OssSyncProjects({
       id: item.id,
       title: item.title,
       detail: item.workspaceRoot,
-      badge: binding ? gt`Already linked` : undefined,
+      badge: !binding
+        ? gt`Not synced`
+        : changed.has(item.id)
+          ? gt`New messages`
+          : gt`Already linked`,
       meta: binding && time ? gt`Last synced ${{ time }}` : undefined,
       binding,
     };
@@ -454,10 +175,6 @@ export function OssSyncProjects({
       }
     }
   }
-  const destinationOptions = projects
-    .filter((item) => !byId.has(item.id))
-    .map((item) => ({ id: item.id, title: item.title, detail: item.workspaceRoot }));
-  const destination = projects.find((item) => item.id === destinationId);
   const selectedProjects = localOptions.filter(
     (option) => !option.unavailable && checked.has(option.id),
   );
@@ -469,8 +186,7 @@ export function OssSyncProjects({
   async function changeSource(fetchCloud: boolean) {
     onReset();
     setBatch(null);
-    setCloudId(null);
-    setDestinationId(null);
+    setCloudVersion((version) => version + 1);
     setCloud(fetchCloud ? undefined : null);
     if (fetchCloud) setCloud((await run({ type: "projectList" }))?.cloudProjects);
   }
@@ -488,7 +204,6 @@ export function OssSyncProjects({
           next.delete(binding.projectId);
           return next;
         });
-        if (destinationId === binding.projectId) setDestinationId(null);
       }
     }
   }
@@ -564,24 +279,17 @@ export function OssSyncProjects({
       updateBatchRow(option.id, {
         status: "done",
         message: syncMessage(result.result, gt) ?? gt`Done`,
+        summary: result.projectPreview,
       });
     }
     setChecked(new Set(failed));
     setBatch((current) => (current ? { ...current, running: false } : current));
   }
 
-  function finishCloudDownload() {
-    const id = destinationId;
-    setCloud(null);
-    setCloudId(null);
-    setDestinationId(null);
-    if (id) setChecked(new Set([id]));
-  }
-
   return (
     <SettingsSection
       title={gt`Sync projects`}
-      description={gt`Sync available threads, confirmed project memories and files together. Each nested project syncs separately.`}
+      description={gt`Sync conversations, confirmed project and thread memories, and files. Automatic sync checks linked projects every two minutes while Nexo is running.`}
     >
       <div className="space-y-4 p-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -614,102 +322,18 @@ export function OssSyncProjects({
           )}
         </div>
         {fromCloud ? (
-          <>
-            {!cloud && pending === "projectList" && (
-              <p role="status" className="text-sm text-muted-foreground">{gt`Loading…`}</p>
-            )}
-            {cloud &&
-              (cloud.length ? (
-                <RadioProjectPicker
-                  key="cloud"
-                  label={gt`Choose a cloud project`}
-                  options={cloud.map((item) => {
-                    const linked = bindings.some((link) => link.cloudId === item.cloudId);
-                    return {
-                      id: item.cloudId,
-                      title: item.title + " · " + item.cloudId.slice(0, 8),
-                      detail: gt`Threads ${{ threads: item.threads }} · Files ${{ files: item.files }}`,
-                      badge: linked ? gt`Already linked` : undefined,
-                      disabled: linked,
-                    };
-                  })}
-                  value={cloudId}
-                  disabled={busy}
-                  onChange={(next) => {
-                    onReset();
-                    setCloudId(next);
-                    setDestinationId(null);
-                  }}
-                />
-              ) : (
-                <p
-                  role="status"
-                  className="text-sm text-muted-foreground"
-                >{gt`No unlinked cloud projects.`}</p>
-              ))}
-            {remote && (
-              <p className="text-xs text-muted-foreground">
-                {remote.mode === "git"
-                  ? gt`Pull the Git repository first, then select its local project. The first sync only downloads. Later syncs work in both directions.`
-                  : gt`Select the matching local project. The first sync only downloads. Later syncs work in both directions.`}
-              </p>
-            )}
-            {remote &&
-              (destinationOptions.length ? (
-                <RadioProjectPicker
-                  key={`destination-${cloudId ?? ""}`}
-                  label={gt`Choose a destination project`}
-                  options={destinationOptions}
-                  value={destinationId}
-                  disabled={busy}
-                  onChange={(next) => {
-                    onReset();
-                    setDestinationId(next);
-                  }}
-                />
-              ) : (
-                <p className="text-sm text-muted-foreground">{gt`Add an unlinked local project first.`}</p>
-              ))}
-            {remote && destination && (
-              <div className="space-y-3 rounded-lg border border-border/60 bg-muted/20 p-3">
-                <div className="min-w-0 space-y-1">
-                  <p className="text-sm font-medium wrap-anywhere" dir="auto">
-                    {destination.title}
-                  </p>
-                  <p className="text-xs text-muted-foreground">
-                    <MiddleTruncate value={destination.workspaceRoot} />
-                  </p>
-                </div>
-                <div className="space-y-1 text-xs text-muted-foreground">
-                  {remote.mode === "git" && (
-                    <p>{gt`Ignored files may still sync. Dependencies and build caches are excluded.`}</p>
-                  )}
-                  <p>{gt`All modes skip Git-tracked files (even with local edits), links and common credential files such as .env and SSH keys.`}</p>
-                  <p>{gt`OSS can see project, folder and file names. Contents are encrypted.`}</p>
-                </div>
-                {!permitted && (
-                  <p
-                    role="alert"
-                    className="text-xs text-destructive"
-                  >{gt`Project sync requires permission to read and write files on this machine.`}</p>
-                )}
-                <CloudDownload
-                  key={JSON.stringify([
-                    destination.id,
-                    destination.workspaceRoot,
-                    remote.cloudId,
-                    remote.mode,
-                  ])}
-                  pending={pending}
-                  run={run}
-                  remote={remote}
-                  project={destination}
-                  permitted={permitted}
-                  onDone={finishCloudDownload}
-                />
-              </div>
-            )}
-          </>
+          <OssSyncCloud
+            key={cloudVersion}
+            environmentId={environmentId}
+            projects={projects}
+            bindings={bindings}
+            cloud={cloud}
+            pending={pending}
+            permitted={permitted}
+            run={run}
+            onReset={onReset}
+            onBusyChange={setCloudBusy}
+          />
         ) : batch ? (
           <BatchPanel batch={batch} onDone={() => setBatch(null)} />
         ) : (
@@ -722,6 +346,42 @@ export function OssSyncProjects({
                 checked={checked}
                 onChange={setChecked}
                 onUnlink={(binding) => void unlink(binding)}
+                renderDetails={(id) => {
+                  const link = byId.get(id);
+                  if (!link) return null;
+                  return (
+                    <div className="space-y-1 ps-7 text-xs text-muted-foreground">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        {link.threads !== undefined && link.files !== undefined && (
+                          <span>{gt`Threads ${{ threads: link.threads }} · Files ${{ files: link.files }}`}</span>
+                        )}
+                        <label className="flex items-center gap-2">
+                          <Switch
+                            checked={link.auto ?? false}
+                            aria-label={gt`Automatic sync for ${{ project: link.title }}`}
+                            disabled={
+                              busy ||
+                              !permitted ||
+                              (!link.auto && !projects.some((p) => p.id === id))
+                            }
+                            onCheckedChange={(auto) =>
+                              void run({ type: "projectAuto", projectId: id, auto })
+                            }
+                          />
+                          {gt`Automatic sync`}
+                        </label>
+                      </div>
+                      {link.lastError && (
+                        <p role="alert" className="text-destructive">
+                          {gt`Last sync failed.`} {syncFailure(link.lastError, gt)}
+                        </p>
+                      )}
+                      {!!(link.skipped || link.conflicts) && (
+                        <p>{gt`Threads skipped ${{ skipped: link.skipped ?? 0 }} · Conflicts ${{ conflicts: link.conflicts ?? 0 }}`}</p>
+                      )}
+                    </div>
+                  );
+                }}
                 disabled={busy}
               />
             ) : (
@@ -738,7 +398,7 @@ export function OssSyncProjects({
                 className="text-xs text-destructive"
               >{gt`Project sync requires permission to read and write files on this machine.`}</p>
             )}
-            <div className="flex flex-wrap justify-end gap-2">
+            <div className="sticky bottom-0 flex flex-wrap justify-end gap-2 bg-background py-2">
               <Button
                 size="sm"
                 disabled={!permitted || busy || !selectedProjects.length}

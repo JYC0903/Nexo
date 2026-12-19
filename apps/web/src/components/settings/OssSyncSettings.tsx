@@ -1,5 +1,11 @@
+import { useAtomValue } from "@effect/atom-react";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
-import type { EnvironmentId, OssSyncInput, OssSyncSnapshot } from "@t3tools/contracts";
+import type {
+  EnvironmentId,
+  OssSyncInput,
+  OssSyncSnapshot,
+  OssProjectProgress,
+} from "@t3tools/contracts";
 import { useGT } from "gt-react";
 import { useEffect, useRef, useState } from "react";
 
@@ -50,6 +56,7 @@ function OssSyncPanel({ environmentId }: { environmentId: EnvironmentId }) {
       setNotice(null);
       const result = await command({ environmentId, input });
       if (ticket !== request.current) return null;
+      request.current++;
       setPending(null);
       if (result._tag === "Failure") {
         const error = squashAtomCommandFailure(result);
@@ -93,6 +100,40 @@ function OssSyncPanel({ environmentId }: { environmentId: EnvironmentId }) {
       request.current++;
     };
   }, [run]);
+
+  const canReadProgress = useAtomValue(
+    ossSync.permissionAtom(environmentId, { type: "projectProgress" }),
+  );
+  const transferring = pending === "projectSync" || pending === "projectPreview";
+  const track =
+    canReadProgress &&
+    !editing &&
+    !!snapshot?.config &&
+    (transferring || !!snapshot.progress || !!snapshot.projectBindings?.some((link) => link.auto));
+  const readProgress = useStableCallback(async (signal: AbortSignal) => {
+    const ticket = request.current;
+    const result = await command({ environmentId, input: { type: "projectProgress" } }, { signal });
+    if (signal.aborted || ticket !== request.current || result._tag === "Failure") return false;
+    setSnapshot(result.value);
+    return !!result.value.progress;
+  });
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- observe the server's transfer without replacing or cancelling the upload request.
+  useEffect(() => {
+    if (!track) return;
+    const controller = new AbortController();
+    let timer: ReturnType<typeof setTimeout>;
+    async function poll() {
+      const active =
+        document.visibilityState !== "hidden" && (await readProgress(controller.signal));
+      if (!controller.signal.aborted) timer = setTimeout(poll, transferring || active ? 700 : 8000);
+    }
+    timer = setTimeout(poll, transferring ? 350 : 1200);
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [track, transferring, readProgress]);
 
   const feedback = notice ? (
     <p
@@ -138,6 +179,13 @@ function OssSyncPanel({ environmentId }: { environmentId: EnvironmentId }) {
         run={run}
       />
       {feedback}
+      {snapshot.progress && !editing && (
+        <ProjectProgress
+          key={snapshot.progress.projectId}
+          value={snapshot.progress}
+          title={projects.find((p) => p.id === snapshot.progress?.projectId)?.title}
+        />
+      )}
       {snapshot.config && !editing && snapshot.projectBindings ? (
         <OssSyncProjects
           environmentId={environmentId}
@@ -149,5 +197,63 @@ function OssSyncPanel({ environmentId }: { environmentId: EnvironmentId }) {
         />
       ) : null}
     </>
+  );
+}
+
+function ProjectProgress({
+  value,
+  title,
+}: {
+  value: OssProjectProgress;
+  title: string | undefined;
+}) {
+  const gt = useGT();
+  const phases = {
+    scan: gt`Checking local and cloud data…`,
+    threads: gt`Syncing conversations…`,
+    upload: gt`Uploading files…`,
+    download: gt`Downloading files…`,
+    publish: gt`Saving sync changes…`,
+  };
+  const phase = phases[value.phase];
+  return (
+    <div className="sticky top-0 z-10 space-y-2 rounded-lg border border-border bg-background px-4 py-3 text-sm shadow-sm">
+      <div className="flex flex-wrap items-baseline justify-between gap-2" role="status">
+        <span className="min-w-0 wrap-anywhere font-medium">
+          {title && <>{title} · </>}
+          {phase}
+        </span>
+        {value.total > 0 && (
+          <span className="text-xs text-muted-foreground tabular-nums">
+            {value.current} / {value.total}
+          </span>
+        )}
+      </div>
+      {value.total > 0 && (
+        <progress
+          className="block h-1 w-full accent-primary"
+          aria-label={phase}
+          value={value.current}
+          max={value.total}
+        />
+      )}
+      {value.item && (
+        <p className="text-xs wrap-anywhere text-muted-foreground" dir="auto">
+          {value.item}
+        </p>
+      )}
+      {!!value.recent?.length && (
+        <details className="text-xs text-muted-foreground">
+          <summary className="cursor-pointer">{gt`Recently processed`}</summary>
+          <ul className="mt-1 max-h-36 space-y-1 overflow-y-auto">
+            {value.recent.map((item) => (
+              <li key={item} dir="auto" className="wrap-anywhere">
+                {item}
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
+    </div>
   );
 }

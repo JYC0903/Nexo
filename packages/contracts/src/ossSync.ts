@@ -39,10 +39,31 @@ export const OssProjectBinding = Schema.Struct({
   title: Schema.String,
   mode: projectMode,
   lastSync: Schema.String,
+  auto: Schema.optionalKey(Schema.Boolean),
+  lastError: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  threads: Schema.optionalKey(NonNegativeInt),
+  files: Schema.optionalKey(NonNegativeInt),
+  skipped: Schema.optionalKey(NonNegativeInt),
+  conflicts: Schema.optionalKey(NonNegativeInt),
 });
+export const OssProjectProgress = Schema.Struct({
+  projectId: ProjectId,
+  phase: Schema.Literals(["scan", "threads", "upload", "download", "publish"]),
+  current: NonNegativeInt,
+  total: NonNegativeInt,
+  item: Schema.String,
+  recent: Schema.optionalKey(Schema.Array(Schema.String).check(Schema.isMaxLength(12))),
+});
+export type OssProjectProgress = typeof OssProjectProgress.Type;
 export type OssProjectBinding = typeof OssProjectBinding.Type;
 export const OssSyncInput = Schema.Union([
   Schema.Struct({ type: Schema.Literal("projectList") }),
+  Schema.Struct({ type: Schema.Literal("projectProgress") }),
+  Schema.Struct({
+    type: Schema.Literal("projectAuto"),
+    projectId: ProjectId,
+    auto: Schema.Boolean,
+  }),
   Schema.Struct({ type: Schema.Literal("projectUnlink"), projectId: ProjectId }),
   Schema.Struct({
     type: Schema.Literals(["projectPreview", "projectSync"]),
@@ -64,6 +85,7 @@ export const OssSyncBinding = Schema.Struct({
 export type OssSyncBinding = typeof OssSyncBinding.Type;
 const counts = { messages: NonNegativeInt, files: NonNegativeInt };
 export const OssSyncSnapshot = Schema.Struct({
+  progress: Schema.optionalKey(OssProjectProgress),
   projectBindings: Schema.optionalKey(Schema.Array(OssProjectBinding)),
   cloudProjects: Schema.optionalKey(
     Schema.Array(
@@ -72,6 +94,7 @@ export const OssSyncSnapshot = Schema.Struct({
         title: Schema.String,
         mode: projectMode,
         updatedAt: Schema.String,
+        hasUpdates: Schema.optionalKey(Schema.Boolean),
         threads: NonNegativeInt,
         files: NonNegativeInt,
       }),

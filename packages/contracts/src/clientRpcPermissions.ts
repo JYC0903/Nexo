@@ -134,6 +134,9 @@ export function clientRpcRequiredScopes(
     const scopes: AuthEnvironmentScope[] = [AuthSettingsWriteScope, AuthOrchestrationOperateScope];
     if (input !== undefined) {
       const action = decodeSync(input);
+      if (action.type === "projectProgress") scopes.push(AuthFilesystemReadScope);
+      if (action.type === "projectAuto")
+        scopes.push(AuthFilesystemReadScope, AuthFilesystemWriteScope);
       if (
         "target" in action &&
         (!("directories" in action.target) || action.target.directories.length > 0)
