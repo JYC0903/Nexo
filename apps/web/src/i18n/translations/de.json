@@ -1,4 +1,10 @@
 {
+  "89f888aaa725efea": ["Von ", ["device"], " · Threads ", ["threads"], " · Dateien ", ["files"]],
+  "8ff56ca5e2b4b678": ["Quellgerät: ", ["device"]],
+  "046951bededd6a0b": ["Git: ", ["git"]],
+  "3f30ac47f0b81627": ["Ausstehende Dateien ", ["pending"]],
+  "daaab48f0e2e84d0": "Git-Branch, Commit oder lokale Änderungen weichen von der Cloud-Kopie ab. Prüfe sie mit Git.",
+  "a880463be8ca5036": ["Konfliktkopien: ", ["files"]],
   "ee3c5f2d6a7afe74": "Auf diesem Computer gibt es Änderungen, die nicht hochgeladen wurden. Lade sie zuerst unter „Lokale Projekte“ hoch oder verwirf sie, bevor du abrufst.",
   "e22b1adb5a4193d1": "In der Cloud gibt es neuere Änderungen. Rufe sie zuerst unter „Cloud-Projekte“ ab und lade dann hoch.",
   "37e4650ad5c319b4": "Lade Unterhaltungen, bestätigte Projekt- und Thread-Erinnerungen sowie Dateien in die Cloud hoch. Rufe sie auf dem anderen Computer unter „Cloud-Projekte“ ab.",

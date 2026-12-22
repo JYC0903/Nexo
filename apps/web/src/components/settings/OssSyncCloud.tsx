@@ -242,7 +242,17 @@ export function OssSyncCloud({
       const message =
         error ??
         (preview
-          ? gt`Project sync complete. Threads ${{ threads: preview.threads }} · Files ${{ files: preview.files }} · Threads skipped ${{ skipped: preview.skipped }} · Conflicts ${{ conflicts: preview.conflicts }}`
+          ? [
+              gt`Project sync complete. Threads ${{ threads: preview.threads }} · Files ${{ files: preview.files }} · Threads skipped ${{ skipped: preview.skipped }} · Conflicts ${{ conflicts: preview.conflicts }}`,
+              ...(preview.conflictFiles?.length
+                ? [gt`Conflict copies: ${{ files: preview.conflictFiles.join(", ") }}`]
+                : []),
+              ...(preview.gitMismatch
+                ? [
+                    gt`Git branch, commit or local changes differ from the cloud copy. Review them with Git.`,
+                  ]
+                : []),
+            ].join(" ")
           : (syncMessage(result?.result ?? "ok", gt) ?? gt`Done`));
       setOutcomes((previous) => new Map(previous).set(cloudId, { message, error: !!error }));
     }
@@ -266,7 +276,9 @@ export function OssSyncCloud({
         options={rows.map(({ item, linked, unavailable, project }) => ({
           id: item.cloudId,
           title: labelFor(item),
-          detail: gt`Threads ${{ threads: item.threads }} · Files ${{ files: item.files }}`,
+          detail: item.sourceDevice
+            ? gt`From ${{ device: item.sourceDevice }} · Threads ${{ threads: item.threads }} · Files ${{ files: item.files }}`
+            : gt`Threads ${{ threads: item.threads }} · Files ${{ files: item.files }}`,
           badge: linked
             ? item.hasUpdates && !synced.has(item.cloudId)
               ? gt`Cloud updates`

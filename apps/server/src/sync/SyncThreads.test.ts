@@ -392,6 +392,7 @@ it.effect(
       };
       const deps = {
         sql: yield* SqlClient.SqlClient,
+        device: "home-host",
         store: () => store,
         projects: Effect.succeed([{ id: projectId, workspaceRoot, title: "Home" }]),
         threads,

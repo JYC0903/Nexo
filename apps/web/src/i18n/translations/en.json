@@ -1,4 +1,10 @@
 {
+  "89f888aaa725efea": ["From ", ["device"], " · Threads ", ["threads"], " · Files ", ["files"]],
+  "8ff56ca5e2b4b678": ["Source device: ", ["device"]],
+  "046951bededd6a0b": ["Git: ", ["git"]],
+  "3f30ac47f0b81627": ["Pending files ", ["pending"]],
+  "daaab48f0e2e84d0": "Git branch, commit or local changes differ from the cloud copy. Review them with Git.",
+  "a880463be8ca5036": ["Conflict copies: ", ["files"]],
   "ee3c5f2d6a7afe74": "This computer has changes that were not uploaded. Upload them from Local projects first, or discard them before fetching.",
   "e22b1adb5a4193d1": "The cloud has newer changes. Fetch them from Cloud projects first, then upload.",
   "37e4650ad5c319b4": "Upload conversations, confirmed project and thread memories, and files to the cloud. Fetch them from Cloud projects on the other computer.",

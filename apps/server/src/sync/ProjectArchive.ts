@@ -12,6 +12,8 @@ const projectData = Schema.Struct({
   title: Schema.String,
   mode: Schema.Literals(["git", "full"]),
   updatedAt: IsoDateTime,
+  device: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(128))),
+  git: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(512))),
   threads: Schema.Array(
     Schema.Struct({
       id: identifier,

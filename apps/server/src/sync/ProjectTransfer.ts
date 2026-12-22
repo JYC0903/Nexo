@@ -130,6 +130,7 @@ export function projectTransfer(
       if (local.accepts(path)) register(path, false);
     const uploads: typeof local.entries = [];
     const downloads: { file: FileRecord; previous?: string }[] = [];
+    const conflictPaths: string[] = [];
     let conflicts = 0;
     let count = 0;
     let bytes = 0;
@@ -174,6 +175,7 @@ export function projectTransfer(
           continue;
         }
         conflicts++;
+        if (conflictPaths.length < 32) conflictPaths.push(file.path);
         downloads.push({ file });
       }
     }
@@ -226,6 +228,7 @@ export function projectTransfer(
       count,
       bytes,
       conflicts,
+      conflictPaths,
       apply,
       downloads: downloads.length,
       uploads: uploads.length,

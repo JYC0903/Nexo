@@ -22,7 +22,7 @@ import {
   type ArchiveStore,
   type SyncMessage,
 } from "./SyncArchive.ts";
-import { projectFiles } from "./SyncFiles.ts";
+import { gitState, projectFiles } from "./SyncFiles.ts";
 import { applyNotes, planNotes, readNotes } from "./SyncNotes.ts";
 import type { MemoryItem } from "@t3tools/contracts";
 import type { makeSyncThreads } from "./SyncThreads.ts";
@@ -49,6 +49,7 @@ export type ProjectDeps = {
   threads: Pick<Effect.Success<typeof makeSyncThreads>, "list" | "read" | "apply">;
   sql: SqlClient.SqlClient;
   store: (config: OssSyncConfig) => ArchiveStore;
+  device: string;
 };
 
 type Scanned = {
@@ -64,6 +65,8 @@ type Scanned = {
   readonly base: ProjectData | undefined;
   readonly title: string;
   readonly files: Files;
+  readonly git: string;
+  readonly gitMismatch: boolean;
   readonly nestedRoots: readonly string[];
   readonly credentials: readonly string[];
   readonly sensitive: (value: string) => boolean;
@@ -139,6 +142,9 @@ const scanProject = Effect.fn("OssSync.scan")(function* (
     return yield* fail("conflict");
   const nestedRoots = projects.filter((p) => p !== local).map((p) => p.workspaceRoot);
   const files = yield* io(() => projectFiles(root, remote?.mode ?? target.mode, nestedRoots));
+  const git = yield* io(() => gitState(root));
+  // An upload publishes the local Git state, so a mismatch only matters when fetching.
+  const gitMismatch = direction === "download" ? Boolean(remote?.git && remote.git !== git) : false;
   const credentials = [config.accessKeyId, config.accessKeySecret, config.recoveryKey];
   const sensitive = (value: string) => credentials.some((key) => value.includes(key));
   if (
@@ -285,6 +291,8 @@ const scanProject = Effect.fn("OssSync.scan")(function* (
     threads: [...keys].filter((k) => !skipped.has(k)).length,
     skipped: skipped.size,
     conflicts: 0,
+    pendingFiles: 0,
+    gitMismatch,
   };
   return {
     target,
@@ -299,6 +307,8 @@ const scanProject = Effect.fn("OssSync.scan")(function* (
     base,
     title,
     files,
+    git,
+    gitMismatch,
     nestedRoots,
     credentials,
     sensitive,
@@ -562,11 +572,17 @@ const applyProject = Effect.fn("OssSync.apply")(function* (
     ) {
       return yield* fail("conflict");
     }
-    const row = scan.rows.get(key);
+    let row = scan.rows.get(key);
     const threadPlan = scan.threadPlans.get(key);
     if (!threadId || !row) return yield* fail("conflict");
-    if (direction === "upload" && threadPlan?.notes.length)
-      scan.rows.set(key, { ...row, notes: threadPlan.notes });
+    if (direction === "upload" && row.title !== here!.title) {
+      row = { ...row, title: here!.title };
+      scan.rows.set(key, row);
+    }
+    if (direction === "upload" && threadPlan?.notes.length) {
+      row = { ...row, notes: threadPlan.notes };
+      scan.rows.set(key, row);
+    }
     scan.conversations[key] = { threadId, messages: row.messages };
   }
   const resources = yield* io(() => plan.filePlan.apply());
@@ -574,6 +590,7 @@ const applyProject = Effect.fn("OssSync.apply")(function* (
 });
 
 const publishProject = Effect.fn("OssSync.publish")(function* (
+  deps: ProjectDeps,
   scan: Scanned,
   applied: Applied,
   report?: (progress: OssProjectProgress) => void,
@@ -604,12 +621,17 @@ const publishProject = Effect.fn("OssSync.publish")(function* (
     id: scan.id,
     title: scan.title,
     mode: files.mode,
+    device: deps.device,
+    ...(scan.git ? { git: scan.git } : {}),
     threads: [...scan.rows.values()],
     ...applied.resources,
     memory,
     updatedAt: applied.timestamp,
   };
-  if (remote && Equal.equals({ ...remote, updatedAt: applied.timestamp }, data))
+  if (
+    remote &&
+    Equal.equals({ ...remote, updatedAt: applied.timestamp, device: data.device }, data)
+  )
     return { revision: head!.revision, result: "unchanged" as const };
   const published = yield* io(() => archive.publish(data, head?.revision));
   return { revision: published.revision, result: "uploaded" as const };
@@ -649,6 +671,18 @@ const saveLink = Effect.fn("OssSync.saveLink")(function* (
     links,
     lastSync: applied.timestamp,
     lastError: null,
+    ...(scan.direction === "upload"
+      ? { sourceDevice: deps.device }
+      : (scan.remote?.device ?? scan.bound?.sourceDevice)
+        ? { sourceDevice: (scan.remote?.device ?? scan.bound?.sourceDevice)! }
+        : {}),
+    ...(scan.direction === "upload"
+      ? scan.git
+        ? { git: scan.git }
+        : {}
+      : (scan.remote?.git ?? scan.bound?.git)
+        ? { git: (scan.remote?.git ?? scan.bound?.git)! }
+        : {}),
     threads: scan.projectPreview.threads,
     files: scan.projectPreview.files,
     skipped: scan.projectPreview.skipped,
@@ -665,7 +699,14 @@ export const syncProject = Effect.fn("OssSync.project")(function* (
 ) {
   const scan = yield* scanProject(deps, state, target, report);
   const plan = yield* planProject(deps, scan, report);
-  const projectPreview = { ...scan.projectPreview, conflicts: plan.conflicts };
+  const projectPreview = {
+    ...scan.projectPreview,
+    files: plan.filePlan.count,
+    bytes: plan.filePlan.bytes,
+    conflicts: plan.conflicts,
+    pendingFiles: plan.direction === "upload" ? plan.filePlan.uploads : plan.filePlan.downloads,
+    ...(plan.filePlan.conflictPaths.length ? { conflictFiles: plan.filePlan.conflictPaths } : {}),
+  };
   if (preview) return { projectPreview, result: "ok" as const };
   if (target.previewId !== plan.previewId) return yield* fail("conflict");
   if (plan.alreadyUploaded && scan.head) {
@@ -687,7 +728,7 @@ export const syncProject = Effect.fn("OssSync.project")(function* (
     return { projectPreview, result: "unchanged" as const, link };
   }
   const applied = yield* applyProject(deps, scan, plan, report);
-  const published = yield* publishProject(scan, applied, report);
+  const published = yield* publishProject(deps, scan, applied, report);
   const link = yield* saveLink(deps, scan, applied, published.revision);
   return { projectPreview, result: published.result, link };
 });

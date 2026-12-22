@@ -1,4 +1,10 @@
 {
+  "89f888aaa725efea": ["De ", ["device"], " · Hilos ", ["threads"], " · Archivos ", ["files"]],
+  "8ff56ca5e2b4b678": ["Dispositivo de origen: ", ["device"]],
+  "046951bededd6a0b": ["Git: ", ["git"]],
+  "3f30ac47f0b81627": ["Archivos pendientes ", ["pending"]],
+  "daaab48f0e2e84d0": "La rama, el commit o los cambios locales de Git difieren de la copia en la nube. Revísalos con Git.",
+  "a880463be8ca5036": ["Copias en conflicto: ", ["files"]],
   "ee3c5f2d6a7afe74": "Este equipo tiene cambios que no se han subido. Súbelos primero desde «Proyectos locales» o descártalos antes de descargar.",
   "e22b1adb5a4193d1": "La nube tiene cambios más recientes. Descárgalos primero desde «Proyectos en la nube» y luego sube los tuyos.",
   "37e4650ad5c319b4": "Sube conversaciones, memorias confirmadas de proyecto e hilo y archivos a la nube. Descárgalos desde «Proyectos en la nube» en el otro equipo.",

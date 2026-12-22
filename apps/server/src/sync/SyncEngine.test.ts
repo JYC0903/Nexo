@@ -79,6 +79,7 @@ const setup = Effect.gen(function* () {
         { id: projectId, title: "Shared", workspaceRoot: workspace.root },
       ]),
       projectRoot: () => Effect.succeed(workspace.root),
+      device: name + "-host",
       secrets: {
         get: (key) =>
           Effect.sync(() =>
@@ -188,6 +189,8 @@ it.effect(
         skipped: 0,
         memories: 1,
         conflicts: 0,
+        pendingFiles: 1,
+        gitMismatch: false,
         mode: "full",
       });
       assert.equal(objects.size, 0);
@@ -208,6 +211,7 @@ it.effect(
       assert.equal(objects.size, 0);
       const first = yield* a.project("upload");
       assert.equal(first.result, "uploaded");
+      assert.equal(first.projectBindings![0]!.sourceDevice, "office-host");
       const id = first.projectBindings![0]!.cloudId;
       assert.equal(objects.size, 6);
       assert.isTrue(
@@ -218,8 +222,11 @@ it.effect(
       assert.equal((yield* a.project("upload")).result, "unchanged");
       const list = yield* b.run({ type: "projectList" });
       assert.equal(list.cloudProjects?.[0]?.cloudId, id);
+      assert.equal(list.cloudProjects?.[0]?.sourceDevice, "office-host");
       yield* fs.writeFileString(path.join(b.workspace.root, "local.txt"), "local only");
-      assert.equal((yield* b.project("download", id)).result, "downloaded");
+      const fetched = yield* b.project("download", id);
+      assert.equal(fetched.result, "downloaded");
+      assert.equal(fetched.projectBindings![0]!.sourceDevice, "office-host");
       assert.equal(objects.size, 6);
       assert.deepEqual(a.messages, b.messages);
       assert.equal(yield* fs.readFileString(b.report), "quarterly report");

@@ -59,11 +59,28 @@ function BatchPanel({ batch, onDone }: { batch: Batch; onDone: () => void }) {
               {row.title}
             </p>
             {row.summary && (
-              <p className="text-xs text-muted-foreground">
-                {gt`Threads ${{ threads: row.summary.threads }} · Files ${{ files: row.summary.files }}`}
-                {" · "}
-                {gt`Threads skipped ${{ skipped: row.summary.skipped }} · Conflicts ${{ conflicts: row.summary.conflicts }}`}
-              </p>
+              <>
+                <p className="text-xs text-muted-foreground">
+                  {gt`Threads ${{ threads: row.summary.threads }} · Files ${{ files: row.summary.files }}`}
+                  {" · "}
+                  {gt`Threads skipped ${{ skipped: row.summary.skipped }} · Conflicts ${{ conflicts: row.summary.conflicts }}`}
+                </p>
+                {row.summary.pendingFiles > 0 && (
+                  <p className="text-xs text-muted-foreground">
+                    {gt`Pending files ${{ pending: row.summary.pendingFiles }}`}
+                  </p>
+                )}
+                {row.summary.gitMismatch && (
+                  <p role="alert" className="text-xs text-destructive">
+                    {gt`Git branch, commit or local changes differ from the cloud copy. Review them with Git.`}
+                  </p>
+                )}
+                {!!row.summary.conflictFiles?.length && (
+                  <p className="text-xs text-muted-foreground wrap-anywhere">
+                    {gt`Conflict copies: ${{ files: row.summary.conflictFiles.join(", ") }}`}
+                  </p>
+                )}
+              </>
             )}
             {row.status === "error" ? (
               <p role="alert" className="text-xs text-destructive">
@@ -351,6 +368,14 @@ export function OssSyncProjects({
                     <div className="space-y-1 ps-7 text-xs text-muted-foreground">
                       {link.threads !== undefined && link.files !== undefined && (
                         <span>{gt`Threads ${{ threads: link.threads }} · Files ${{ files: link.files }}`}</span>
+                      )}
+                      {link.sourceDevice && (
+                        <span className="wrap-anywhere">
+                          {gt`Source device: ${{ device: link.sourceDevice }}`}
+                        </span>
+                      )}
+                      {link.git && (
+                        <span className="wrap-anywhere">{gt`Git: ${{ git: link.git }}`}</span>
                       )}
                       {link.lastError && (
                         <p role="alert" className="text-destructive">

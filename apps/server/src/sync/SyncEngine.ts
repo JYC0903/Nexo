@@ -43,6 +43,8 @@ const snapshot = (state?: SyncState): OssSyncSnapshot => ({
       mode: project.mode,
       lastSync: project.lastSync,
       lastError: project.lastError ?? null,
+      ...(project.sourceDevice !== undefined && { sourceDevice: project.sourceDevice }),
+      ...(project.git !== undefined && { git: project.git }),
       ...(project.threads !== undefined && { threads: project.threads }),
       ...(project.files !== undefined && { files: project.files }),
       ...(project.skipped !== undefined && { skipped: project.skipped }),
@@ -185,6 +187,8 @@ export const makeEngine = Effect.fn("OssSync.make")(function* (
           title: data.title,
           mode: data.mode,
           updatedAt: data.updatedAt,
+          ...(data.device ? { sourceDevice: data.device } : {}),
+          ...(data.git ? { git: data.git } : {}),
           threads: data.threads.length,
           files: data.files.length,
         }))

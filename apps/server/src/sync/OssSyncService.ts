@@ -2,6 +2,7 @@ import { type OssSyncError, type OssSyncInput, type OssSyncSnapshot } from "@t3t
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
+import * as NodeOS from "node:os";
 import * as Layer from "effect/Layer";
 import * as SqlClient from "effect/sql/SqlClient";
 import { ServerSecretStore } from "../auth/ServerSecretStore.ts";
@@ -35,6 +36,7 @@ export const layer = Layer.effect(
           ),
       threads: yield* makeSyncThreads,
       store: createOssStore,
+      device: NodeOS.hostname().trim().slice(0, 128) || "unknown",
     });
     return OssSyncService.of({ run: engine.run });
   }),

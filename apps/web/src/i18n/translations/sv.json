@@ -1,4 +1,10 @@
 {
+  "89f888aaa725efea": ["Från ", ["device"], " · Trådar ", ["threads"], " · Filer ", ["files"]],
+  "8ff56ca5e2b4b678": ["Källdator: ", ["device"]],
+  "046951bededd6a0b": ["Git: ", ["git"]],
+  "3f30ac47f0b81627": ["Väntande filer ", ["pending"]],
+  "daaab48f0e2e84d0": "Lokala Git-grenar, commits eller lokala ändringar skiljer sig från molnkopian. Granska dem med Git.",
+  "a880463be8ca5036": ["Konfliktkopior: ", ["files"]],
   "ee3c5f2d6a7afe74": "Den här datorn har ändringar som inte har laddats upp. Ladda upp dem först under ”Lokala projekt” eller kasta dem innan du hämtar.",
   "e22b1adb5a4193d1": "Molnet har nyare ändringar. Hämta dem först under ”Molnprojekt” och ladda sedan upp dina.",
   "37e4650ad5c319b4": "Ladda upp konversationer, bekräftade projekt- och trådminnen samt filer till molnet. Hämta dem under ”Molnprojekt” på den andra datorn.",

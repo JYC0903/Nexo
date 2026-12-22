@@ -1,4 +1,10 @@
 {
+  "89f888aaa725efea": ["Z ", ["device"], " · Wątki ", ["threads"], " · Pliki ", ["files"]],
+  "8ff56ca5e2b4b678": ["Urządzenie źródłowe: ", ["device"]],
+  "046951bededd6a0b": ["Git: ", ["git"]],
+  "3f30ac47f0b81627": ["Oczekujące pliki ", ["pending"]],
+  "daaab48f0e2e84d0": "Lokalna gałąź Git, commit lub lokalne zmiany różnią się od kopii w chmurze. Sprawdź je za pomocą Git.",
+  "a880463be8ca5036": ["Kopie konfliktowe: ", ["files"]],
   "ee3c5f2d6a7afe74": "Na tym komputerze są zmiany, które nie zostały przesłane. Najpierw prześlij je w „Projektach lokalnych” lub odrzuć przed pobraniem.",
   "e22b1adb5a4193d1": "W chmurze są nowsze zmiany. Najpierw pobierz je w „Projektach w chmurze”, a potem prześlij swoje.",
   "37e4650ad5c319b4": "Prześlij rozmowy, potwierdzone wspomnienia projektów i wątków oraz pliki do chmury. Pobierz je w „Projektach w chmurze” na drugim komputerze.",

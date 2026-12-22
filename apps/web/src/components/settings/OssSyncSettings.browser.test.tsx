@@ -34,6 +34,8 @@ const projectPreview = {
   memories: 4,
   skipped: 1,
   conflicts: 0,
+  pendingFiles: 0,
+  gitMismatch: false,
 };
 const projectBinding = {
   projectId,

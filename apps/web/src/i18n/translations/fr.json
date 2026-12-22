@@ -1,4 +1,10 @@
 {
+  "89f888aaa725efea": ["Depuis ", ["device"], " · Fils ", ["threads"], " · Fichiers ", ["files"]],
+  "8ff56ca5e2b4b678": ["Appareil source : ", ["device"]],
+  "046951bededd6a0b": ["Git : ", ["git"]],
+  "3f30ac47f0b81627": ["Fichiers en attente ", ["pending"]],
+  "daaab48f0e2e84d0": "La branche, le commit ou les modifications locales Git diffèrent de la copie cloud. Vérifiez-les avec Git.",
+  "a880463be8ca5036": ["Copies en conflit : ", ["files"]],
   "ee3c5f2d6a7afe74": "Cet ordinateur contient des modifications qui n'ont pas été envoyées. Envoyez-les d'abord depuis « Projets locaux », ou abandonnez-les avant de récupérer.",
   "e22b1adb5a4193d1": "Le cloud contient des modifications plus récentes. Récupérez-les d'abord depuis « Projets cloud », puis envoyez les vôtres.",
   "37e4650ad5c319b4": "Envoyez les conversations, les mémoires confirmées de projet et de fil ainsi que les fichiers vers le cloud. Récupérez-les depuis « Projets cloud » sur l'autre ordinateur.",

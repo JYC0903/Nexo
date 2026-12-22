@@ -1,4 +1,10 @@
 {
+  "89f888aaa725efea": ["De ", ["device"], " · Conversas ", ["threads"], " · Arquivos ", ["files"]],
+  "8ff56ca5e2b4b678": ["Dispositivo de origem: ", ["device"]],
+  "046951bededd6a0b": ["Git: ", ["git"]],
+  "3f30ac47f0b81627": ["Arquivos pendentes ", ["pending"]],
+  "daaab48f0e2e84d0": "A branch, o commit ou as alterações locais do Git diferem da cópia na nuvem. Verifique-as com o Git.",
+  "a880463be8ca5036": ["Cópias em conflito: ", ["files"]],
   "ee3c5f2d6a7afe74": "Este computador tem alterações que não foram enviadas. Envie-as primeiro em “Projetos locais” ou descarte-as antes de buscar.",
   "e22b1adb5a4193d1": "A nuvem tem alterações mais recentes. Busque-as primeiro em “Projetos na nuvem” e depois envie as suas.",
   "37e4650ad5c319b4": "Envie conversas, memórias confirmadas de projeto e conversa e arquivos para a nuvem. Busque-os em “Projetos na nuvem” no outro computador.",
