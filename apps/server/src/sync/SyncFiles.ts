@@ -345,6 +345,10 @@ export async function restoreFile(
 }
 
 const projectChunkSize = 8 * 1024 * 1024;
+const maxProjectFiles = 4096;
+const maxProjectBytes = 512 * 1024 * 1024;
+const maxProjectEntries = 8192;
+const projectTextFile = /\.(?:md|markdown|txt|csv|tsv)$/i;
 const systemMetadata = /^(?:\.DS_Store|Thumbs\.db)$/i;
 const projectExcluded =
   /^(?:\.git|\.ssh|\.aws|\.gnupg|\.kube|\.docker|\.env(?:\..*)?|\.netrc|\.npmrc|\.pypirc|\.git-credentials|id_(?:rsa|dsa|ecdsa|ed25519)(?:\..*)?|\.nexo-[a-f0-9]{32})$|\.(?:pem|p12|pfx|key|jks|keystore)$|\.nexo-conflict-/i;
@@ -392,6 +396,24 @@ async function fileDigest(file: string, info: NodeFS.Stats) {
   return hash.digest("hex");
 }
 
+// Streaming scan for project text files; `tail` carries the previous chunk so a match
+// spanning the chunk boundary is still seen.
+function scanProjectText(path: string, chunk: Uint8Array, tail: Buffer): Buffer {
+  if (!projectTextFile.test(path)) return Buffer.alloc(0);
+  const data = Buffer.from(chunk.buffer, chunk.byteOffset, chunk.byteLength);
+  const window = tail.length ? Buffer.concat([tail, data]) : data;
+  if (isSensitiveMemory(window.toString("utf8"))) throw fail("sensitive");
+  return Buffer.from(window.subarray(Math.max(0, window.length - 512)));
+}
+
+async function* scannedProjectText(path: string, chunks: AsyncIterable<Uint8Array>) {
+  let tail: Buffer = Buffer.alloc(0);
+  for await (const chunk of chunks) {
+    tail = scanProjectText(path, chunk, tail);
+    yield chunk;
+  }
+}
+
 type ProjectFile = { path: string; size: number };
 export async function projectFiles(
   root: string,
@@ -426,8 +448,8 @@ export async function projectFiles(
           blocked.add(relative.split(NodePath.sep).join("/"));
       }
     }
-    const allowed = (name: string) =>
-      portable(name) && (selected !== "git" || !buildOutput.test(name));
+    // Dependency and build directories are never project materials, even without Git.
+    const allowed = (name: string) => portable(name) && !buildOutput.test(name);
     function accepts(path: string) {
       let key = "";
       for (const part of path.split("/")) {
@@ -440,6 +462,8 @@ export async function projectFiles(
     const sources = new Map<string, { file: string; info: NodeFS.Stats }>();
     const entries: Array<ProjectFile & { mtimeMs: number; ctimeMs: number }> = [];
     const emptyDirectories: string[] = [];
+    let totalBytes = 0;
+    let visited = 0;
     async function walk(directory: string, prefix: string) {
       await checkReal(directory);
       const names = await NodeFSP.readdir(directory);
@@ -448,7 +472,9 @@ export async function projectFiles(
       const seen = new Set<string>();
       for (const name of names.sort()) {
         if (!allowed(name)) continue;
+        if (++visited > maxProjectEntries) throw fail("size");
         const path = prefix + name.normalize();
+        if (path.length > 1024) throw fail("size");
         const key = fold(path);
         if (seen.has(key)) throw fail("conflict");
         seen.add(key);
@@ -459,6 +485,9 @@ export async function projectFiles(
         if (info.isDirectory() && !(await stat(NodePath.join(file, ".git")))) {
           await walk(file, path + "/");
         } else if (info.isFile() && info.nlink === 1) {
+          if (entries.length >= maxProjectFiles || totalBytes + info.size > maxProjectBytes)
+            throw fail("size");
+          totalBytes += info.size;
           entries.push({ path, size: info.size, mtimeMs: info.mtimeMs, ctimeMs: info.ctimeMs });
           sources.set(path, { file, info });
         } else {
@@ -494,7 +523,11 @@ export async function projectFiles(
       if (!source || entry.size !== source.info.size) throw fail("invalid");
       try {
         await verifyIndex();
-        yield* readChunks(source.file, source.info, projectChunkSize);
+        let tail: Buffer = Buffer.alloc(0);
+        for await (const chunk of readChunks(source.file, source.info, projectChunkSize)) {
+          tail = scanProjectText(entry.path, chunk, tail);
+          yield chunk;
+        }
         await verifyIndex();
       } catch (error) {
         if (isSyncError(error)) throw error;
@@ -508,32 +541,36 @@ export async function projectFiles(
     ): Promise<"written" | "conflict" | "unchanged"> {
       return localIO(async () => {
         const dest = await destination(path);
-        return stage(NodePath.dirname(dest), chunks, async (tmp, digest) => {
-          const info = await stat(dest);
-          if (info) {
-            const present = await fileDigest(dest, info);
-            if (present === digest) return "unchanged";
-            if (present !== previous) {
-              const ext = NodePath.extname(path);
-              const copy =
-                path.slice(0, path.length - ext.length) +
-                ".nexo-conflict-" +
-                digest.slice(0, 12) +
-                ext;
-              if (blocked.has(fold(copy))) throw fail("conflict");
-              const sibling = await target(base, copy, true);
-              if (!sibling) throw fail("invalid");
-              const existing = await stat(sibling);
-              await verifyIndex();
-              if (!existing) await commitStaged(tmp, sibling);
-              else if ((await fileDigest(sibling, existing)) !== digest) throw fail("conflict");
-              return "conflict";
+        return stage(
+          NodePath.dirname(dest),
+          scannedProjectText(path, chunks),
+          async (tmp, digest) => {
+            const info = await stat(dest);
+            if (info) {
+              const present = await fileDigest(dest, info);
+              if (present === digest) return "unchanged";
+              if (present !== previous) {
+                const ext = NodePath.extname(path);
+                const copy =
+                  path.slice(0, path.length - ext.length) +
+                  ".nexo-conflict-" +
+                  digest.slice(0, 12) +
+                  ext;
+                if (blocked.has(fold(copy))) throw fail("conflict");
+                const sibling = await target(base, copy, true);
+                if (!sibling) throw fail("invalid");
+                const existing = await stat(sibling);
+                await verifyIndex();
+                if (!existing) await commitStaged(tmp, sibling);
+                else if ((await fileDigest(sibling, existing)) !== digest) throw fail("conflict");
+                return "conflict";
+              }
             }
-          }
-          await verifyIndex();
-          await commitStaged(tmp, dest, info);
-          return "written";
-        });
+            await verifyIndex();
+            await commitStaged(tmp, dest, info);
+            return "written";
+          },
+        );
       });
     }
     return { mode: selected, entries, emptyDirectories, accepts, read: readEntry, restore, mkdir };

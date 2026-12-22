@@ -6,7 +6,6 @@ import * as Layer from "effect/Layer";
 import * as SqlClient from "effect/sql/SqlClient";
 import { ServerSecretStore } from "../auth/ServerSecretStore.ts";
 import { ProjectService } from "../project/ProjectService.ts";
-import { forkParked } from "../serverActivation.ts";
 import { createOssStore } from "./OssStore.ts";
 import { makeEngine } from "./SyncEngine.ts";
 import { makeSyncThreads } from "./SyncThreads.ts";
@@ -37,9 +36,6 @@ export const layer = Layer.effect(
       threads: yield* makeSyncThreads,
       store: createOssStore,
     });
-    yield* forkParked(
-      Effect.sleep("2 minutes").pipe(Effect.andThen(engine.tick), Effect.ignore, Effect.forever),
-    );
     return OssSyncService.of({ run: engine.run });
   }),
 );

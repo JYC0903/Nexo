@@ -79,10 +79,7 @@ function OssSyncPanel({ environmentId }: { environmentId: EnvironmentId }) {
         return data;
       }
       const reset = input.type === "save" || input.type === "clear";
-      setSnapshot((previous) => ({
-        ...data,
-        cloud: reset ? null : (data.cloud ?? previous?.cloud ?? null),
-      }));
+      setSnapshot(data);
       if (reset) setEditing(false);
       const message =
         input.type === "projectSync" && data.projectPreview
@@ -106,10 +103,7 @@ function OssSyncPanel({ environmentId }: { environmentId: EnvironmentId }) {
   );
   const transferring = pending === "projectSync" || pending === "projectPreview";
   const track =
-    canReadProgress &&
-    !editing &&
-    !!snapshot?.config &&
-    (transferring || !!snapshot.progress || !!snapshot.projectBindings?.some((link) => link.auto));
+    canReadProgress && !editing && !!snapshot?.config && (transferring || !!snapshot.progress);
   const readProgress = useStableCallback(async (signal: AbortSignal) => {
     const ticket = request.current;
     const result = await command({ environmentId, input: { type: "projectProgress" } }, { signal });
@@ -169,7 +163,7 @@ function OssSyncPanel({ environmentId }: { environmentId: EnvironmentId }) {
     <>
       <OssSyncConnection
         saved={snapshot.config}
-        linked={snapshot.bindings.length > 0 || !!snapshot.projectBindings?.length}
+        linked={!!snapshot.projectBindings?.length}
         editing={editing}
         onEdit={(next) => {
           setNotice(null);

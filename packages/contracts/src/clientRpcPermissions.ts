@@ -137,15 +137,9 @@ export function clientRpcRequiredScopes(
     if (input !== undefined) {
       const action = decodeSync(input);
       if (action.type === "projectProgress") scopes.push(AuthFilesystemReadScope);
-      if (action.type === "projectAuto")
-        scopes.push(AuthFilesystemReadScope, AuthFilesystemWriteScope);
-      if (
-        "target" in action &&
-        (!("directories" in action.target) || action.target.directories.length > 0)
-      ) {
+      if ("target" in action) {
         scopes.push(AuthFilesystemReadScope);
-        if (action.type === "sync" || action.type === "projectSync")
-          scopes.push(AuthFilesystemWriteScope);
+        if (action.type === "projectSync") scopes.push(AuthFilesystemWriteScope);
       }
     }
     return scopes;

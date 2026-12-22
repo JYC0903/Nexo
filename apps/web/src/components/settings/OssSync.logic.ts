@@ -14,6 +14,10 @@ export function syncFailure(reason: unknown, gt: ReturnType<typeof useGT>) {
       return gt`The project, thread or cloud data was not found. Refresh and check the sync location.`;
     case "conflict":
       return gt`Refresh and check for changes. Unlink all projects and threads before changing the sync location or recovery key.`;
+    case "localChanges":
+      return gt`This computer has changes that were not uploaded. Upload them from Local projects first, or discard them before fetching.`;
+    case "remoteChanges":
+      return gt`The cloud has newer changes. Fetch them from Cloud projects first, then upload.`;
     case "size":
       return gt`The selection exceeds the sync limit. Choose less data.`;
     case "timeout":
@@ -44,8 +48,6 @@ export function syncMessage(result: OssSyncSnapshot["result"], gt: ReturnType<ty
       return gt`Downloaded to this project.`;
     case "unchanged":
       return gt`Already up to date.`;
-    case "branched":
-      return gt`Both copies changed. The local copy was uploaded as a new branch. The original is still available in cloud threads.`;
     case "ok":
       return null;
   }

@@ -1,11 +1,5 @@
 import { RegistryProvider } from "@effect/atom-react";
-import {
-  EnvironmentId,
-  ProjectId,
-  ThreadId,
-  OssSyncError,
-  type OssSyncSnapshot,
-} from "@t3tools/contracts";
+import { EnvironmentId, ProjectId, OssSyncError, type OssSyncSnapshot } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import { expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
@@ -24,8 +18,6 @@ import { OssSyncSettings } from "./OssSyncSettings";
 const environmentId = EnvironmentId.make("local");
 const projectId = ProjectId.make("office");
 const homeId = ProjectId.make("home");
-const threadId = ThreadId.make("report");
-const syncId = "a".repeat(32);
 const time = "2026-12-01T10:00:00Z";
 const location = {
   bucket: "private-bucket",
@@ -33,8 +25,6 @@ const location = {
   prefix: "nexo-sync/",
   endpoint: "",
 };
-const scope = { projectId, memory: false, auto: false, directories: [] };
-const binding = { ...scope, threadId, syncId, lastSync: time, lastError: null };
 const projectPreview = {
   previewId: "b".repeat(64),
   mode: "git" as const,
@@ -56,10 +46,7 @@ const projectBinding = {
 function success(overrides: Partial<OssSyncSnapshot> = {}) {
   return Effect.succeed<OssSyncSnapshot>({
     config: location,
-    bindings: [],
     projectBindings: [],
-    preview: null,
-    cloud: null,
     result: "ok",
     ...overrides,
   });
@@ -205,8 +192,11 @@ it("uploads the selected local project after an internal preview and detects its
   expect(screen.container.textContent).toContain("Git repositories sync untracked files");
   await button("Upload selected projects (1)").click();
   expect(rpc.mock.calls.slice(1).map((call) => call[1].input)).toEqual([
-    { type: "projectPreview", target: { projectId, mode: "auto" } },
-    { type: "projectSync", target: { projectId, mode: "full", previewId: fullPreview.previewId } },
+    { type: "projectPreview", target: { projectId, mode: "auto", direction: "upload" } },
+    {
+      type: "projectSync",
+      target: { projectId, mode: "full", direction: "upload", previewId: fullPreview.previewId },
+    },
   ]);
   await expect.element(button("Done")).toBeVisible();
   expect(screen.container.textContent).toContain("Uploaded to OSS.");
@@ -230,15 +220,20 @@ it("selects all local projects and syncs them one after another", async () => {
   expect(screen.container.textContent).toContain("Selected 2");
   await button("Upload selected projects (2)").click();
   expect(rpc.mock.calls.slice(1).map((call) => call[1].input)).toEqual([
-    { type: "projectPreview", target: { projectId: homeId, mode: "auto" } },
+    { type: "projectPreview", target: { projectId: homeId, mode: "auto", direction: "upload" } },
     {
       type: "projectSync",
-      target: { projectId: homeId, mode: "full", previewId: homePreview.previewId },
+      target: {
+        projectId: homeId,
+        mode: "full",
+        direction: "upload",
+        previewId: homePreview.previewId,
+      },
     },
-    { type: "projectPreview", target: { projectId, mode: "auto" } },
+    { type: "projectPreview", target: { projectId, mode: "auto", direction: "upload" } },
     {
       type: "projectSync",
-      target: { projectId, mode: "git", previewId: projectPreview.previewId },
+      target: { projectId, mode: "git", direction: "upload", previewId: projectPreview.previewId },
     },
   ]);
   await expect.element(button("Done")).toBeVisible();
@@ -259,7 +254,7 @@ it("shows a retryable failure when the sync conflicts after the internal preview
   await screen.getByRole("button", { name: "Upload selected projects (1)" }).click();
   expect(rpc.mock.calls.at(-1)?.[1].input).toEqual({
     type: "projectSync",
-    target: { projectId, mode: "git", previewId: projectPreview.previewId },
+    target: { projectId, mode: "git", direction: "upload", previewId: projectPreview.previewId },
   });
   await expect.element(screen.getByRole("alert")).toBeVisible();
   expect(screen.getByRole("alert").element().textContent).toContain("then try again");
@@ -277,31 +272,29 @@ it("links the chosen cloud project once, reuses both IDs and keeps only project 
     updatedAt: time,
   };
   const linked = {
-    bindings: [binding],
     projectBindings: [projectBinding],
     projectPreview: { ...projectPreview, conflicts: 1 },
     result: "downloaded" as const,
   };
   using rpc = vi
     .spyOn(ossSync, "run")
-    .mockReturnValueOnce(success({ bindings: [binding] }))
+    .mockReturnValueOnce(success())
     .mockReturnValueOnce(
       success({
-        bindings: [binding],
         cloudProjects: [{ ...cloudProject, cloudId: "a".repeat(32) }, cloudProject],
       }),
     )
-    .mockReturnValueOnce(success({ bindings: [binding], projectPreview }))
+    .mockReturnValueOnce(success({ projectPreview }))
     .mockReturnValueOnce(success(linked))
     .mockReturnValueOnce(success(linked))
     .mockReturnValueOnce(success(linked))
-    .mockReturnValueOnce(success({ bindings: [binding] }));
+    .mockReturnValueOnce(success());
   await using screen = await render(settings(), { locale: "zh" });
   const button = (name: string) => screen.getByRole("button", { name, exact: true });
   expect(screen.getByRole("heading", { name: "同步会话" }).query()).toBeNull();
   await button("云端项目").click();
   await page.getByRole("checkbox", { name: /cccccccc/ }).click();
-  expect(screen.container.textContent).toContain("首次同步只下载");
+  expect(screen.container.textContent).toContain("首次获取只下载");
   await expect.element(button("下载并绑定")).toBeDisabled();
   await screen.getByRole("combobox").click();
   await page.getByRole("option", { name: /Office.*\/work/ }).click();
@@ -309,18 +302,24 @@ it("links the chosen cloud project once, reuses both IDs and keeps only project 
   await button("下载并绑定").click();
   await expect.element(screen.getByText(/项目同步完成/)).toBeVisible();
   await page.getByRole("checkbox", { name: /cccccccc/ }).click();
-  await button("同步所选项目（1）").click();
+  await button("获取所选项目（1）").click();
   await button("本地项目").click();
   await confirmAction(screen, "解除项目绑定");
   const target = { projectId, cloudId: projectBinding.cloudId, mode: "auto" };
-  const pair = [
-    { type: "projectPreview", target },
-    { type: "projectSync", target: { ...target, previewId: projectPreview.previewId } },
-  ];
+  const pair = (direction: "upload" | "download") => {
+    const withDirection = { ...target, direction };
+    return [
+      { type: "projectPreview", target: withDirection },
+      {
+        type: "projectSync",
+        target: { ...withDirection, previewId: projectPreview.previewId },
+      },
+    ];
+  };
   expect(rpc.mock.calls.slice(1).map((call) => call[1].input)).toEqual([
     { type: "projectList" },
-    ...pair,
-    ...pair,
+    ...pair("download"),
+    ...pair("download"),
     { type: "projectUnlink", projectId },
   ]);
 });
@@ -407,7 +406,7 @@ it("matches an unambiguous project only after confirmation and safely creates th
   const ids = [homeId, ...added.map((p) => p.projectId)];
   expect(rpc.mock.calls.slice(2).map((call) => call[1].input)).toEqual(
     cloudProjects.flatMap(({ cloudId }, index) => {
-      const target = { projectId: ids[index], cloudId, mode: "auto" };
+      const target = { projectId: ids[index], cloudId, mode: "auto", direction: "download" };
       return [
         { type: "projectPreview", target },
         { type: "projectSync", target: { ...target, previewId: projectPreview.previewId } },
@@ -516,35 +515,21 @@ it.each([390, 1280])(
   },
 );
 
-it("enables automatic sync only on the chosen link and shows progress independently of transfers", async () => {
-  const linked = { ...projectBinding, auto: true };
+it("shows progress reported by the server", async () => {
+  const progress = {
+    projectId,
+    phase: "threads" as const,
+    current: 2,
+    total: 3,
+    item: "Chapter 2",
+    recent: ["Chapter 1"],
+  };
   using rpc = vi
     .spyOn(ossSync, "run")
-    .mockReturnValueOnce(success({ projectBindings: [projectBinding] }))
-    .mockReturnValueOnce(success({ projectBindings: [linked] }))
-    .mockReturnValueOnce(
-      success({
-        projectBindings: [linked],
-        progress: {
-          projectId,
-          phase: "threads",
-          current: 2,
-          total: 3,
-          item: "Chapter 2",
-          recent: ["Chapter 1"],
-        },
-      }),
-    )
-    .mockReturnValue(success({ projectBindings: [projectBinding] }));
+    .mockReturnValue(success({ projectBindings: [projectBinding], progress }));
   await using screen = await render(settings());
-  const toggle = screen.getByRole("switch", { name: "Automatic sync for Office" });
-  await toggle.click();
-  expect(rpc.mock.calls.at(-1)?.[1].input).toEqual({ type: "projectAuto", projectId, auto: true });
-  await expect.element(toggle).toBeChecked();
   await expect.element(screen.getByText("Chapter 2")).toBeVisible();
   await screen.getByText("Recently processed").click();
   await expect.element(screen.getByText("Chapter 1")).toBeVisible();
-  await toggle.click();
-  await expect.element(toggle).not.toBeChecked();
-  expect(rpc.mock.calls.at(-1)?.[1].input).toEqual({ type: "projectAuto", projectId, auto: false });
+  expect(rpc.mock.calls.at(-1)?.[1].input).toEqual({ type: "status" });
 });

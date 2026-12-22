@@ -1,10 +1,7 @@
 import {
-  NonNegativeInt,
-  OssProjectBinding,
   ThreadId,
   type OssProjectProgress,
   type OssProjectTarget,
-  type OssSyncBinding,
   type OssSyncConfig,
   type OssSyncSnapshot,
   type ProjectId,
@@ -13,35 +10,32 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Equal from "effect/Equal";
 import * as Option from "effect/Option";
-import * as Schema from "effect/Schema";
 import type * as SqlClient from "effect/sql/SqlClient";
 import type { ProjectOperationError } from "../project/ProjectService.ts";
 import { projectArchive, type ProjectData } from "./ProjectArchive.ts";
 import { planHistory } from "./ProjectHistory.ts";
-import { encode, projectTransfer } from "./ProjectTransfer.ts";
-import { createArchive, historyId, sha, type ArchiveStore } from "./SyncArchive.ts";
+import { digestLocalFile, encode, projectTransfer } from "./ProjectTransfer.ts";
+import {
+  createArchive,
+  historyId,
+  sha,
+  type ArchiveStore,
+  type SyncMessage,
+} from "./SyncArchive.ts";
 import { projectFiles } from "./SyncFiles.ts";
 import { applyNotes, planNotes, readNotes } from "./SyncNotes.ts";
+import type { MemoryItem } from "@t3tools/contracts";
 import type { makeSyncThreads } from "./SyncThreads.ts";
 import { fail, io } from "./SyncIO.ts";
 import { isSensitiveMemory } from "../memory/memoryText.ts";
+import type { ProjectLink, SyncState } from "./SyncStore.ts";
 
-export const projectLink = Schema.Struct({
-  ...OssProjectBinding.fields,
-  root: Schema.String,
-  revision: Schema.String,
-  links: Schema.Record(Schema.String, Schema.String),
-  conversations: Schema.Record(
-    Schema.String,
-    Schema.Struct({
-      threadId: ThreadId,
-      messages: NonNegativeInt,
-      links: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
-      memoryRevision: Schema.optionalKey(Schema.String),
-    }),
-  ),
-});
-type Link = typeof projectLink.Type;
+type Link = ProjectLink;
+type Direction = OssProjectTarget["direction"];
+type NotePlan = ReturnType<typeof planNotes>;
+type Files = Awaited<ReturnType<typeof projectFiles>>;
+type ThreadSummary = { threadId: ThreadId; title: string; digest: string };
+
 export type ProjectDeps = {
   projects: Effect.Effect<
     ReadonlyArray<{
@@ -56,28 +50,70 @@ export type ProjectDeps = {
   sql: SqlClient.SqlClient;
   store: (config: OssSyncConfig) => ArchiveStore;
 };
-export const syncProject = Effect.fn("OssSync.project")(function* (
+
+type Scanned = {
+  readonly target: OssProjectTarget;
+  readonly direction: Direction;
+  readonly projectId: ProjectId;
+  readonly root: string;
+  readonly bound: Link | undefined;
+  readonly id: string;
+  readonly archive: ReturnType<typeof projectArchive>;
+  readonly head: { readonly revision: string; readonly data: ProjectData } | undefined;
+  readonly remote: ProjectData | undefined;
+  readonly base: ProjectData | undefined;
+  readonly title: string;
+  readonly files: Files;
+  readonly nestedRoots: readonly string[];
+  readonly credentials: readonly string[];
+  readonly sensitive: (value: string) => boolean;
+  readonly transfer: ReturnType<typeof projectTransfer>;
+  readonly scope: { readonly projectId: ProjectId };
+  readonly items: readonly MemoryItem[];
+  readonly incoming: Awaited<ReturnType<ReturnType<typeof projectTransfer>["notes"]>>;
+  readonly prior: Awaited<ReturnType<ReturnType<typeof projectTransfer>["notes"]>>;
+  readonly notes: NotePlan;
+  readonly noteInputs: Array<readonly [string, readonly unknown[]]>;
+  readonly rows: Map<string, ProjectData["threads"][number]>;
+  readonly localIds: ReadonlySet<ThreadId>;
+  readonly binding: readonly SyncState["bindings"][number][];
+  readonly conversations: Record<string, Link["conversations"][string]>;
+  readonly available: Map<
+    string,
+    ThreadSummary & { messages: readonly SyncMessage[]; legacyIndices: readonly number[] }
+  >;
+  readonly skipped: Set<string>;
+  readonly keys: Set<string>;
+  readonly baselines: Map<string, ReadonlyMap<string, ProjectData["threads"][number]>>;
+  readonly threadPlans: Map<string, NotePlan>;
+  readonly pullOnly: boolean;
+  readonly previewId: string;
+  readonly projectPreview: NonNullable<OssSyncSnapshot["projectPreview"]>;
+};
+
+const scanProject = Effect.fn("OssSync.scan")(function* (
   deps: ProjectDeps,
-  state: { config: OssSyncConfig; bindings: readonly OssSyncBinding[]; projects?: readonly Link[] },
+  state: SyncState,
   target: OssProjectTarget,
-  preview: boolean,
   report?: (progress: OssProjectProgress) => void,
 ) {
-  const { projectId } = target;
+  const { projectId, direction } = target;
   report?.({ projectId, phase: "scan", current: 0, total: 0, item: "" });
   const projects = yield* deps.projects;
   const local = projects.find((p) => p.id === projectId && !p.archivedAt);
   if (!local) return yield* fail("invalid");
   const root = local.workspaceRoot;
-  const bound = state.projects?.find((p) => p.projectId === projectId);
+  const bound = state.projects.find((p) => p.projectId === projectId);
   if (bound && (bound.root !== root || (target.cloudId && target.cloudId !== bound.cloudId)))
     return yield* fail("conflict");
+  if (direction === "upload" && !bound && target.cloudId) return yield* fail("conflict");
+  if (direction === "download" && !bound && !target.cloudId) return yield* fail("notFound");
   const { config } = state;
   const store = yield* Effect.try({ try: () => deps.store(config), catch: () => fail("config") });
   const archive = projectArchive(store, config.recoveryKey);
   const legacy = createArchive(store, config.recoveryKey);
   const id = bound?.cloudId ?? target.cloudId ?? legacy.streamId("project", projectId);
-  if (state.projects?.some((p) => p.cloudId === id && p.projectId !== projectId))
+  if (state.projects.some((p) => p.cloudId === id && p.projectId !== projectId))
     return yield* fail("conflict");
   const pullOnly = !bound && !!target.cloudId;
   const head = yield* io(async () => {
@@ -101,13 +137,8 @@ export const syncProject = Effect.fn("OssSync.project")(function* (
     (remote && target.mode !== "auto" && remote.mode !== target.mode)
   )
     return yield* fail("conflict");
-  const files = yield* io(() =>
-    projectFiles(
-      root,
-      remote?.mode ?? target.mode,
-      projects.filter((p) => p !== local).map((p) => p.workspaceRoot),
-    ),
-  );
+  const nestedRoots = projects.filter((p) => p !== local).map((p) => p.workspaceRoot);
+  const files = yield* io(() => projectFiles(root, remote?.mode ?? target.mode, nestedRoots));
   const credentials = [config.accessKeyId, config.accessKeySecret, config.recoveryKey];
   const sensitive = (value: string) => credentials.some((key) => value.includes(key));
   if (
@@ -117,7 +148,6 @@ export const syncProject = Effect.fn("OssSync.project")(function* (
   )
     return yield* fail("sensitive");
   const transfer = projectTransfer(archive, id, title, credentials, report, projectId);
-  const filePlan = yield* io(() => transfer.planFiles(files, remote, base, pullOnly));
   const scope = { projectId };
   const items = (yield* readNotes(deps.sql, scope)).filter((n) => n.scope === "project");
   const incoming = remote ? yield* io(() => transfer.notes(remote.memory)) : [];
@@ -133,26 +163,33 @@ export const syncProject = Effect.fn("OssSync.project")(function* (
   });
   if (notes.notes.some((note) => isSensitiveMemory(note.text) || sensitive(note.text)))
     return yield* fail("sensitive");
-  const rows = new Map(remote?.threads.map((t) => [t.id, t]));
-  const localIds = new Set((yield* deps.threads.list(projectId)).toSorted());
-  const bindings = state.bindings.filter((b) => b.projectId === projectId);
-  const mapping = new Map<ThreadId, string>();
-  for (const b of bindings) mapping.set(b.threadId, b.syncId);
-  // A previous download may have imported the conversation before saving its local binding.
+  const rows = new Map<string, ProjectData["threads"][number]>(
+    remote?.threads.map((t) => [t.id, t]),
+  );
+  const localIds = new Set<ThreadId>(
+    yield* deps.threads.list(projectId).pipe(Effect.map((ids) => ids.toSorted())),
+  );
+  const binding = state.bindings.filter((b) => b.projectId === projectId);
+  const identity = new Map<ThreadId, string>();
+  for (const b of binding) identity.set(b.threadId, b.syncId);
+  // A previous download may have imported the conversation before saving its local link.
   for (const key of rows.keys())
-    mapping.set(
+    identity.set(
       ThreadId.make("thread:import:" + sha("nexo-sync\n" + key + "\nsync-v1").slice(0, 32)),
       key,
     );
   for (const [key, value] of Object.entries(bound?.conversations ?? {}))
-    mapping.set(value.threadId, key);
+    identity.set(value.threadId, key);
   const conversations: Record<string, Link["conversations"][string]> = { ...bound?.conversations };
-  const available = new Map<string, { threadId: ThreadId; title: string; digest: string }>();
+  const available = new Map<
+    string,
+    ThreadSummary & { messages: readonly SyncMessage[]; legacyIndices: readonly number[] }
+  >();
   const skipped = new Set<string>();
   let scanned = 0;
   for (const threadId of localIds) {
     report?.({ projectId, phase: "scan", current: ++scanned, total: localIds.size, item: "" });
-    const key = mapping.get(threadId) ?? legacy.streamId("thread", projectId, threadId);
+    const key = identity.get(threadId) ?? legacy.streamId("thread", projectId, threadId);
     if (pullOnly && !rows.has(key)) continue;
     const localThread = yield* deps.threads
       .read(threadId)
@@ -167,18 +204,18 @@ export const syncProject = Effect.fn("OssSync.project")(function* (
       threadId,
       title: localThread.value.title,
       digest: historyId(localThread.value.messages),
+      messages: localThread.value.messages,
+      legacyIndices: localThread.value.legacyIndices,
     });
   }
   for (const [key, value] of Object.entries(conversations)) {
     if (!localIds.has(value.threadId)) skipped.add(key);
   }
   const keys = new Set([...rows.keys(), ...available.keys()]);
-  // Busy conversations can miss several project revisions. Keep their own baseline
-  // until they catch up, without storing plaintext memory text in the local link.
   const baselines = new Map<string, ReadonlyMap<string, ProjectData["threads"][number]>>();
   if (base && bound) baselines.set(bound.revision, new Map(base.threads.map((t) => [t.id, t])));
-  const threadPlans = new Map<string, ReturnType<typeof planNotes>>();
-  const noteInputs = [];
+  const threadPlans = new Map<string, NotePlan>();
+  const noteInputs: Scanned["noteInputs"] = [];
   let threadMemories = 0;
   for (const key of keys) {
     if (skipped.has(key)) continue;
@@ -210,6 +247,9 @@ export const syncProject = Effect.fn("OssSync.project")(function* (
     threadPlans.set(key, plan);
     noteInputs.push([key, localNotes]);
   }
+  const fileSignature = archive.hash(
+    encode(files.entries.map((entry) => [entry.path, entry.size])),
+  );
   const previewId = archive.hash(
     encode([
       config.region,
@@ -221,44 +261,254 @@ export const syncProject = Effect.fn("OssSync.project")(function* (
       id,
       title,
       files.mode,
+      direction,
       pullOnly,
       head?.revision,
       bound?.revision,
       files.entries,
       files.emptyDirectories,
-      filePlan.signature,
+      fileSignature,
       items,
       noteInputs,
-      [...available],
+      [...available].map(([key, value]) => [key, value.title, value.digest]),
       [...skipped],
     ]),
   );
   const projectPreview = {
     previewId,
     mode: files.mode,
-    files: filePlan.count,
-    bytes: filePlan.bytes,
+    files: files.entries.length,
+    bytes: files.entries.reduce((sum, entry) => sum + entry.size, 0),
     memories:
       threadMemories +
       (pullOnly ? incoming : notes.notes).filter((n) => n.status === "active").length,
     threads: [...keys].filter((k) => !skipped.has(k)).length,
     skipped: skipped.size,
-    conflicts: filePlan.conflicts,
+    conflicts: 0,
   };
-  if (preview) return { projectPreview, result: "ok" as const };
-  if (target.previewId !== previewId) return yield* fail("conflict");
+  return {
+    target,
+    direction,
+    projectId,
+    root,
+    bound,
+    id,
+    archive,
+    head,
+    remote,
+    base,
+    title,
+    files,
+    nestedRoots,
+    credentials,
+    sensitive,
+    transfer,
+    scope,
+    items,
+    incoming,
+    prior,
+    notes,
+    noteInputs,
+    rows,
+    localIds,
+    binding,
+    conversations,
+    available,
+    skipped,
+    keys,
+    baselines,
+    threadPlans,
+    pullOnly,
+    previewId,
+    projectPreview,
+  };
+});
 
-  let downloaded = filePlan.downloads > 0;
+type Plan = {
+  readonly direction: Direction;
+  readonly filePlan: Awaited<ReturnType<Scanned["transfer"]["planFiles"]>>;
+  readonly previewId: string;
+  readonly conflicts: number;
+  readonly alreadyUploaded: boolean;
+};
+
+function sameNotes(
+  a: ReadonlyArray<{ id: string; scope: string; text: string; pinned: boolean; status: string }>,
+  b: ReadonlyArray<{ id: string; scope: string; text: string; pinned: boolean; status: string }>,
+) {
+  if (a.length !== b.length) return false;
+  const key = (note: (typeof a)[number]) =>
+    [note.id, note.scope, note.text, note.pinned, note.status].join("\u0000");
+  const left = a.map(key).sort();
+  const right = b.map(key).sort();
+  return left.every((value, index) => value === right[index]);
+}
+
+const matchesLocal = Effect.fn("OssSync.matchesLocal")(function* (
+  scan: Scanned,
+  data: ProjectData,
+) {
+  const entries = new Map(scan.files.entries.map((entry) => [entry.path, entry]));
+  const accepted = data.files.filter((file) => scan.files.accepts(file.path));
+  if (accepted.length !== entries.size) return false;
+  for (const file of accepted) {
+    const entry = entries.get(file.path);
+    if (!entry) return false;
+    if ((yield* io(() => digestLocalFile(scan.files, entry))) !== file.sha) return false;
+  }
+  const dirs = (data.emptyDirectories ?? []).filter(scan.files.accepts).toSorted();
+  if (
+    dirs.length !== scan.files.emptyDirectories.length ||
+    dirs.some((dir, index) => dir !== scan.files.emptyDirectories[index])
+  )
+    return false;
+  const rows = new Map(data.threads.map((thread) => [thread.id, thread]));
+  for (const [key, info] of scan.available) {
+    const row = rows.get(key);
+    if (!row || scan.skipped.has(key)) return false;
+    const messages = yield* io(() => scan.transfer.messages(row, info.messages));
+    if (historyId(messages) !== info.digest || row.title !== info.title) return false;
+  }
+  if (scan.available.size !== rows.size) return false;
+  if (!sameNotes(scan.notes.notes, yield* io(() => scan.transfer.notes(data.memory)))) return false;
+  for (const [key, plan] of scan.threadPlans) {
+    const row = rows.get(key);
+    if (!sameNotes(plan.notes, row?.notes ?? [])) return false;
+  }
+  return true;
+});
+
+const planProject = Effect.fn("OssSync.plan")(function* (
+  deps: ProjectDeps,
+  scan: Scanned,
+  report?: (progress: OssProjectProgress) => void,
+) {
+  const { bound, head, direction, base, files, transfer } = scan;
+  let alreadyUploaded = false;
+  if (direction === "upload") {
+    if (bound && !head) return yield* fail("notFound");
+    if (bound && head && head.revision !== bound.revision) {
+      // An interrupted upload may already have published the manifest. Adopt it when the
+      // cloud copy equals local instead of reporting a false remote change.
+      if (!(yield* matchesLocal(scan, head.data))) return yield* fail("remoteChanges");
+      alreadyUploaded = true;
+    }
+  } else if (bound && base) {
+    // A download must not silently overwrite local edits made since the last sync.
+    const changed = yield* Effect.gen(function* () {
+      const baseFiles = new Map(base.files.map((file) => [file.path, file.sha]));
+      const entries = new Map(files.entries.map((entry) => [entry.path, entry]));
+      for (const [path, sha] of baseFiles) {
+        if (!files.accepts(path)) continue;
+        const entry = entries.get(path);
+        if (!entry) return true;
+        if ((yield* io(() => digestLocalFile(files, entry))) !== sha) return true;
+      }
+      for (const path of entries.keys()) if (!baseFiles.has(path)) return true;
+      const baseDirs = (base.emptyDirectories ?? []).filter(files.accepts).toSorted();
+      if (
+        baseDirs.length !== files.emptyDirectories.length ||
+        baseDirs.some((dir, index) => dir !== files.emptyDirectories[index])
+      )
+        return true;
+      const baseProjectNotes = yield* io(() => transfer.notes(base.memory));
+      const projectPlan = yield* Effect.try({
+        try: () => planNotes(scan.items, baseProjectNotes, baseProjectNotes, bound.links ?? {}),
+        catch: () => fail("conflict"),
+      });
+      if (!sameNotes(projectPlan.notes, baseProjectNotes)) return true;
+      const baseRows = new Map(base.threads.map((thread) => [thread.id, thread]));
+      for (const [key, info] of scan.available) {
+        if (scan.skipped.has(key)) continue;
+        const previous = scan.conversations[key];
+        if (!previous) return true;
+        const row = baseRows.get(key);
+        if (!row) return true;
+        const baseMessages = yield* io(() => transfer.messages(row, info.messages));
+        const priorCount = previous.messages;
+        if (info.messages.length < priorCount || baseMessages.length < priorCount) return true;
+        const prefix = baseMessages.slice(0, info.messages.length);
+        if (historyId(info.messages) !== historyId(prefix) || row.title !== info.title) return true;
+        const revision = previous.memoryRevision ?? bound.revision;
+        if (!scan.baselines.has(revision)) {
+          const old = yield* io(() => scan.archive.load(scan.id, revision));
+          scan.baselines.set(
+            revision,
+            new Map(old.data.threads.map((thread) => [thread.id, thread])),
+          );
+        }
+        const memoryRow = scan.baselines.get(revision)?.get(key);
+        if (!memoryRow) return true;
+        const localNotes = (yield* readNotes(deps.sql, {
+          projectId: scan.projectId,
+          threadId: info.threadId,
+        })).filter((note) => note.scope === "thread");
+        const original = previous.memoryRevision ? (memoryRow.notes ?? []) : [];
+        if (localNotes.length || original.length || previous.links) {
+          const plan = yield* Effect.try({
+            try: () => planNotes(localNotes, original, original, previous.links ?? {}),
+            catch: () => fail("conflict"),
+          });
+          if (!sameNotes(plan.notes, original)) return true;
+        }
+      }
+      for (const key of scan.available.keys())
+        if (!scan.skipped.has(key) && !scan.conversations[key]) return true;
+      return false;
+    }).pipe(
+      Effect.catchTags({
+        OssSyncError: (error) =>
+          error.reason === "conflict" ? Effect.fail(fail("localChanges")) : Effect.fail(error),
+      }),
+    );
+    if (changed) return yield* fail("localChanges");
+  }
+  report?.({
+    projectId: scan.projectId,
+    phase: direction === "upload" ? "upload" : "download",
+    current: 0,
+    total: 0,
+    item: "",
+  });
+  const filePlan = yield* io(() =>
+    scan.transfer.planFiles(scan.files, scan.remote, scan.base, direction),
+  );
+  return {
+    direction,
+    filePlan,
+    previewId: scan.previewId,
+    conflicts: filePlan.conflicts,
+    alreadyUploaded,
+  };
+});
+
+type Applied = {
+  readonly downloaded: boolean;
+  readonly resources: {
+    readonly files: ProjectData["files"];
+    readonly emptyDirectories: string[];
+  };
+  readonly timestamp: string;
+};
+
+const applyProject = Effect.fn("OssSync.apply")(function* (
+  deps: ProjectDeps,
+  scan: Scanned,
+  plan: Plan,
+  report?: (progress: OssProjectProgress) => void,
+) {
+  const { direction } = plan;
+  let downloaded = plan.filePlan.downloads > 0;
   let processed = 0;
-  for (const key of keys) {
-    if (skipped.has(key)) continue;
-    const entry = available.get(key);
-    const other = rows.get(key);
+  for (const key of scan.keys) {
+    if (scan.skipped.has(key)) continue;
+    const entry = scan.available.get(key);
+    const other = scan.rows.get(key);
     report?.({
-      projectId,
+      projectId: scan.projectId,
       phase: "threads",
       current: ++processed,
-      total: projectPreview.threads,
+      total: scan.projectPreview.threads,
       item: entry?.title ?? other?.title ?? "",
     });
     const here = entry
@@ -267,108 +517,177 @@ export const syncProject = Effect.fn("OssSync.project")(function* (
     const messages = here?.messages ?? [];
     if (
       entry &&
-      (here?.projectId !== projectId ||
+      (here?.projectId !== scan.projectId ||
         entry.digest !== historyId(messages) ||
         entry.title !== here.title)
     )
       return yield* fail("busy");
-    const there = other ? yield* io(() => transfer.messages(other, messages)) : [];
-    // A busy thread can lag several project revisions. Only compare to its own last sync.
-    const priorCount = conversations[key]?.messages ?? 0;
+    const there = other ? yield* io(() => scan.transfer.messages(other, messages)) : [];
+    const priorCount = scan.conversations[key]?.messages ?? 0;
     if ((entry && messages.length < priorCount) || there.length < priorCount)
       return yield* fail("conflict");
-    const plan = planHistory(messages, there, priorCount, here?.legacyIndices ?? [], other?.repair);
-    if (!plan) return yield* fail("conflict");
+    const history = planHistory(
+      messages,
+      there,
+      priorCount,
+      here?.legacyIndices ?? [],
+      other?.repair,
+    );
+    if (!history) return yield* fail("conflict");
     let threadId = entry?.threadId;
-    if (other && plan.messages.length > messages.length) {
+    if (direction === "upload" && history.messages.length > there.length && !scan.pullOnly) {
+      // Only local changes cross to the cloud; remote progress must be fetched first.
+      if (history.messages.length < messages.length) return yield* fail("conflict");
+      const next = yield* io(() =>
+        scan.transfer.writeThread(key, here!.title, history.messages, other),
+      );
+      const repair = history.publishRepair ?? other?.repair;
+      scan.rows.set(key, { ...other, ...next, ...(repair ? { repair } : {}) });
+    } else if (direction === "download" && other && history.messages.length > messages.length) {
       downloaded = true;
       threadId = yield* deps.threads
         .apply({
-          projectId,
+          projectId: scan.projectId,
           syncId: key,
           title: other.title,
-          messages: plan.messages,
+          messages: history.messages,
           baseCount: messages.length,
-          ...(plan.applyRepair ? { repair: plan.applyRepair } : {}),
+          ...(history.applyRepair ? { repair: history.applyRepair } : {}),
           ...(entry ? { threadId: entry.threadId } : {}),
         })
         .pipe(Effect.mapError(() => fail("conflict")));
+    } else if (
+      history.messages.length > messages.length ||
+      history.messages.length > there.length
+    ) {
+      return yield* fail("conflict");
     }
-    if (!pullOnly && here && plan.messages.length > there.length) {
-      const next = yield* io(() => transfer.writeThread(key, here.title, plan.messages, other));
-      const repair = plan.publishRepair ?? other?.repair;
-      rows.set(key, { ...other, ...next, ...(repair ? { repair } : {}) });
-    }
-    const row = rows.get(key);
-    const threadPlan = threadPlans.get(key);
+    const row = scan.rows.get(key);
+    const threadPlan = scan.threadPlans.get(key);
     if (!threadId || !row) return yield* fail("conflict");
-    if (!pullOnly && threadPlan?.notes.length) rows.set(key, { ...row, notes: threadPlan.notes });
-    conversations[key] = { threadId, messages: row.messages };
+    if (direction === "upload" && threadPlan?.notes.length)
+      scan.rows.set(key, { ...row, notes: threadPlan.notes });
+    scan.conversations[key] = { threadId, messages: row.messages };
   }
-  const resources = yield* io(() => filePlan.apply());
-  const timestamp = DateTime.formatIso(yield* DateTime.now);
-  let revision = head?.revision;
-  let result: OssSyncSnapshot["result"] =
-    !downloaded && revision === bound?.revision ? "unchanged" : "downloaded";
-  if (!pullOnly) {
-    report?.({ projectId, phase: "publish", current: 0, total: 0, item: "" });
-    const bytes = encode(
-      notes.notes.map(({ id, scope, text, pinned, status }) => ({
-        id,
-        scope,
-        text,
-        pinned,
-        status,
-      })),
-    );
-    const memory =
-      archive.hash(bytes) === remote?.memory
-        ? remote.memory
-        : yield* io(() => transfer.writeNotes(bytes));
-    const data: ProjectData = {
+  const resources = yield* io(() => plan.filePlan.apply());
+  return { downloaded, resources, timestamp: DateTime.formatIso(yield* DateTime.now) };
+});
+
+const publishProject = Effect.fn("OssSync.publish")(function* (
+  scan: Scanned,
+  applied: Applied,
+  report?: (progress: OssProjectProgress) => void,
+) {
+  const { archive, notes, head, remote, bound, files } = scan;
+  if (scan.direction === "download") {
+    const revision = head?.revision;
+    if (!revision) return yield* fail("storage");
+    const result: OssSyncSnapshot["result"] =
+      applied.downloaded || revision !== bound?.revision ? "downloaded" : "unchanged";
+    return { revision, result };
+  }
+  report?.({ projectId: scan.projectId, phase: "publish", current: 0, total: 0, item: "" });
+  const bytes = encode(
+    notes.notes.map(({ id, scope, text, pinned, status }) => ({
       id,
-      title,
-      mode: files.mode,
-      threads: [...rows.values()],
-      ...resources,
-      memory,
-      updatedAt: timestamp,
-    };
-    if (!remote || !Equal.equals({ ...remote, updatedAt: timestamp }, data)) {
-      revision = (yield* io(() => archive.publish(data, head?.revision))).revision;
-      result = "uploaded";
-    }
-  }
-  if (!revision) return yield* fail("storage");
-  const currentRevision = revision;
+      scope,
+      text,
+      pinned,
+      status,
+    })),
+  );
+  const memory =
+    archive.hash(bytes) === remote?.memory
+      ? remote!.memory
+      : yield* io(() => scan.transfer.writeNotes(bytes));
+  const data: ProjectData = {
+    id: scan.id,
+    title: scan.title,
+    mode: files.mode,
+    threads: [...scan.rows.values()],
+    ...applied.resources,
+    memory,
+    updatedAt: applied.timestamp,
+  };
+  if (remote && Equal.equals({ ...remote, updatedAt: applied.timestamp }, data))
+    return { revision: head!.revision, result: "unchanged" as const };
+  const published = yield* io(() => archive.publish(data, head?.revision));
+  return { revision: published.revision, result: "uploaded" as const };
+});
+
+const saveLink = Effect.fn("OssSync.saveLink")(function* (
+  deps: ProjectDeps,
+  scan: Scanned,
+  applied: Applied,
+  revision: string,
+) {
+  const conversations = scan.conversations;
   const links = yield* deps.sql.withTransaction(
     Effect.gen(function* () {
-      const projectLinks = yield* applyNotes(deps.sql, scope, notes);
-      for (const [key, plan] of threadPlans) {
+      const projectLinks = yield* applyNotes(deps.sql, scan.scope, scan.notes);
+      for (const [key, plan] of scan.threadPlans) {
         const entry = conversations[key];
         if (!entry) return yield* fail("conflict");
-        const mapping = yield* applyNotes(deps.sql, { projectId, threadId: entry.threadId }, plan);
-        conversations[key] = { ...entry, links: mapping, memoryRevision: currentRevision };
+        const mapping = yield* applyNotes(
+          deps.sql,
+          { projectId: scan.projectId, threadId: entry.threadId },
+          plan,
+        );
+        conversations[key] = { ...entry, links: mapping, memoryRevision: revision };
       }
       return projectLinks;
     }),
   );
-  const link: Link = {
-    projectId,
-    root,
-    title,
-    cloudId: id,
-    mode: files.mode,
+  return {
+    projectId: scan.projectId,
+    root: scan.root,
+    title: scan.title,
+    cloudId: scan.id,
+    mode: scan.files.mode,
     revision,
     conversations,
     links,
-    lastSync: timestamp,
-    auto: bound?.auto ?? false,
+    lastSync: applied.timestamp,
     lastError: null,
-    threads: projectPreview.threads,
-    files: projectPreview.files,
-    skipped: projectPreview.skipped,
-    conflicts: projectPreview.conflicts,
+    threads: scan.projectPreview.threads,
+    files: scan.projectPreview.files,
+    skipped: scan.projectPreview.skipped,
+    conflicts: scan.projectPreview.conflicts,
   };
-  return { projectPreview, result, link };
+});
+
+export const syncProject = Effect.fn("OssSync.project")(function* (
+  deps: ProjectDeps,
+  state: SyncState,
+  target: OssProjectTarget,
+  preview: boolean,
+  report?: (progress: OssProjectProgress) => void,
+) {
+  const scan = yield* scanProject(deps, state, target, report);
+  const plan = yield* planProject(deps, scan, report);
+  const projectPreview = { ...scan.projectPreview, conflicts: plan.conflicts };
+  if (preview) return { projectPreview, result: "ok" as const };
+  if (target.previewId !== plan.previewId) return yield* fail("conflict");
+  if (plan.alreadyUploaded && scan.head) {
+    for (const key of scan.keys) {
+      if (scan.skipped.has(key)) continue;
+      const row = scan.rows.get(key);
+      const threadId = scan.available.get(key)?.threadId ?? scan.conversations[key]?.threadId;
+      if (row && threadId) scan.conversations[key] = { threadId, messages: row.messages };
+    }
+    const applied = {
+      downloaded: false,
+      resources: {
+        files: scan.head.data.files,
+        emptyDirectories: [...(scan.head.data.emptyDirectories ?? [])],
+      },
+      timestamp: DateTime.formatIso(yield* DateTime.now),
+    };
+    const link = yield* saveLink(deps, scan, applied, scan.head.revision);
+    return { projectPreview, result: "unchanged" as const, link };
+  }
+  const applied = yield* applyProject(deps, scan, plan, report);
+  const published = yield* publishProject(scan, applied, report);
+  const link = yield* saveLink(deps, scan, applied, published.revision);
+  return { projectPreview, result: published.result, link };
 });

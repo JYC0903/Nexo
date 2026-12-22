@@ -211,7 +211,12 @@ export function OssSyncCloud({
       }
       let result: OssSyncSnapshot | null = null;
       if (id) {
-        const target: OssProjectTarget = { projectId: id, cloudId, mode: "auto" };
+        const target: OssProjectTarget = {
+          projectId: id,
+          cloudId,
+          mode: "auto",
+          direction: "download",
+        };
         const onError = (message: string) => {
           error = message;
         };
@@ -305,8 +310,8 @@ export function OssSyncCloud({
         <>
           <p className="text-xs text-muted-foreground">
             {newLinks.some(({ item }) => item.mode === "git")
-              ? gt`Pull the Git repository first, then select its local project. The first sync only downloads. Later syncs work in both directions.`
-              : gt`Select the matching local project. The first sync only downloads. Later syncs work in both directions.`}
+              ? gt`Pull the Git repository first, then select its local project. The first fetch only downloads. Later fetches download cloud changes.`
+              : gt`Select the matching local project. The first fetch only downloads. Later fetches download cloud changes.`}
           </p>
           {newFolders.length > 0 && (newLinks.length > 1 || Boolean(parent)) && (
             <div className="space-y-1">
@@ -382,7 +387,7 @@ export function OssSyncCloud({
             ? gt`Syncing…`
             : selected.length && selected.length === newLinks.length
               ? gt`Download and link`
-              : gt`Sync selected projects (${{ count: selected.length }})`}
+              : gt`Fetch selected projects (${{ count: selected.length }})`}
         </Button>
       </div>
     </>

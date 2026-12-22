@@ -20,7 +20,6 @@ import { formatDateTimeTimestamp } from "~/timestampFormat";
 import { Button } from "../ui/button";
 import { RefreshIcon } from "../ui/refresh-icon";
 import { Toggle, ToggleGroup } from "../ui/toggle-group";
-import { Switch } from "../ui/switch";
 import { LocalProjectPicker, type ProjectOption } from "./OssSyncProjectPicker";
 import { OssSyncCloud } from "./OssSyncCloud";
 import { syncMessage, syncFailure, type RunOssSync } from "./OssSync.logic";
@@ -138,6 +137,7 @@ export function OssSyncProjects({
   const permissionTarget: OssProjectTarget = {
     projectId: projects[0]?.id ?? bindings[0]?.projectId ?? ProjectId.make("project-sync"),
     mode: "auto",
+    direction: "upload",
   };
   const permitted = useAtomValue(
     ossSync.permissionAtom(environmentId, { type: "projectSync", target: permissionTarget }),
@@ -178,10 +178,7 @@ export function OssSyncProjects({
   const selectedProjects = localOptions.filter(
     (option) => !option.unavailable && checked.has(option.id),
   );
-  const actionLabel =
-    selectedProjects.some((option) => option.binding) || selectedProjects.length === 0
-      ? gt`Sync selected projects (${{ count: selectedProjects.length }})`
-      : gt`Upload selected projects (${{ count: selectedProjects.length }})`;
+  const actionLabel = gt`Upload selected projects (${{ count: selectedProjects.length }})`;
 
   async function changeSource(fetchCloud: boolean) {
     onReset();
@@ -238,6 +235,7 @@ export function OssSyncProjects({
         projectId: option.id,
         ...(binding ? { cloudId: binding.cloudId } : {}),
         mode: "auto",
+        direction: "upload",
       };
       let error: string | undefined;
       const previewed = await run({ type: "projectPreview", target }, (message) => {
@@ -289,7 +287,7 @@ export function OssSyncProjects({
   return (
     <SettingsSection
       title={gt`Sync projects`}
-      description={gt`Sync conversations, confirmed project and thread memories, and files. Automatic sync checks linked projects every two minutes while Nexo is running.`}
+      description={gt`Upload conversations, confirmed project and thread memories, and files to the cloud. Fetch them from Cloud projects on the other computer.`}
     >
       <div className="space-y-4 p-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -351,26 +349,9 @@ export function OssSyncProjects({
                   if (!link) return null;
                   return (
                     <div className="space-y-1 ps-7 text-xs text-muted-foreground">
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        {link.threads !== undefined && link.files !== undefined && (
-                          <span>{gt`Threads ${{ threads: link.threads }} · Files ${{ files: link.files }}`}</span>
-                        )}
-                        <label className="flex items-center gap-2">
-                          <Switch
-                            checked={link.auto ?? false}
-                            aria-label={gt`Automatic sync for ${{ project: link.title }}`}
-                            disabled={
-                              busy ||
-                              !permitted ||
-                              (!link.auto && !projects.some((p) => p.id === id))
-                            }
-                            onCheckedChange={(auto) =>
-                              void run({ type: "projectAuto", projectId: id, auto })
-                            }
-                          />
-                          {gt`Automatic sync`}
-                        </label>
-                      </div>
+                      {link.threads !== undefined && link.files !== undefined && (
+                        <span>{gt`Threads ${{ threads: link.threads }} · Files ${{ files: link.files }}`}</span>
+                      )}
                       {link.lastError && (
                         <p role="alert" className="text-destructive">
                           {gt`Last sync failed.`} {syncFailure(link.lastError, gt)}

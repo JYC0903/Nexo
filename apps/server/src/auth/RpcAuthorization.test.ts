@@ -978,9 +978,7 @@ it.effect("authorizes OSS settings, conversation access and local file writes in
     const handlers = group.toLayerHandler(method, () =>
       Effect.succeed({
         config: null,
-        bindings: [],
-        cloud: null,
-        preview: null,
+        projectBindings: [],
         result: "ok" as const,
       }),
     );
@@ -989,28 +987,22 @@ it.effect("authorizes OSS settings, conversation access and local file writes in
         Effect.provide(Layer.merge(handlers, RpcAuthorization.layer(scopes))),
       );
     const basic = [AuthSettingsWriteScope, AuthOrchestrationOperateScope] as const;
-    const target = {
-      projectId: ProjectId.make("demo"),
-      threadId: ThreadId.make("local"),
-      memory: false,
-      auto: false,
-      directories: ["reports"],
-    };
     const settings = yield* clientWith(AuthSettingsWriteScope);
     expect(yield* Effect.flip(settings[method]({ type: "status" }))).toMatchObject({
       requiredPermission: AuthOrchestrationOperateScope,
     });
     const chat = yield* clientWith(...basic);
-    const project = { projectId: target.projectId, mode: "auto" as const };
+    const project = {
+      projectId: ProjectId.make("demo"),
+      mode: "auto" as const,
+      direction: "upload" as const,
+    };
     expect(yield* Effect.flip(chat[method]({ type: "projectProgress" }))).toMatchObject({
       requiredPermission: AuthFilesystemReadScope,
     });
     expect(
       yield* Effect.flip(chat[method]({ type: "projectPreview", target: project })),
     ).toMatchObject({
-      requiredPermission: AuthFilesystemReadScope,
-    });
-    expect(yield* Effect.flip(chat[method]({ type: "preview", target }))).toMatchObject({
       requiredPermission: AuthFilesystemReadScope,
     });
     const reader = yield* clientWith(...basic, AuthFilesystemReadScope);
@@ -1020,16 +1012,6 @@ it.effect("authorizes OSS settings, conversation access and local file writes in
       requiredPermission: AuthFilesystemWriteScope,
     });
     expect((yield* reader[method]({ type: "projectProgress" })).result).toBe("ok");
-    expect(
-      yield* Effect.flip(
-        reader[method]({ type: "projectAuto", projectId: target.projectId, auto: true }),
-      ),
-    ).toMatchObject({
-      requiredPermission: AuthFilesystemWriteScope,
-    });
-    expect((yield* reader[method]({ type: "preview", target })).result).toBe("ok");
-    expect(yield* Effect.flip(reader[method]({ type: "sync", target }))).toMatchObject({
-      requiredPermission: AuthFilesystemWriteScope,
-    });
+    expect((yield* reader[method]({ type: "projectPreview", target: project })).result).toBe("ok");
   }),
 );

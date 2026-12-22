@@ -228,12 +228,12 @@ describe("project file sync", () => {
       f.path("not-created"),
     ]);
     expect(scan.mode).toBe("full");
-    expect(scan.entries.map((e) => e.path)).toEqual([".snapshots/video.mp4", "dist/成果.zip"]);
-    expect(scan.emptyDirectories).toEqual(["dist/空目录", "空白"]);
+    expect(scan.entries.map((e) => e.path)).toEqual([".snapshots/video.mp4"]);
+    expect(scan.emptyDirectories).toEqual(["空白"]);
     await scan.mkdir("nested/empty");
     await scan.mkdir("nested/empty");
     expect(await NodeFSP.readdir(f.path("nested/empty"))).toEqual([]);
-    await expect(scan.mkdir("dist/成果.zip")).rejects.toMatchObject({ reason: "conflict" });
+    await expect(scan.mkdir("dist/成果.zip")).rejects.toMatchObject({ reason: "invalid" });
     for (const path of [
       ".git/config",
       "sub/PROJECT/file",
@@ -254,7 +254,7 @@ describe("project file sync", () => {
       await expect(scan.restore(path, chunks("bad"))).rejects.toMatchObject({ reason: "invalid" });
     }
     await expect(scan.restore("Dist/成果.zip", chunks("changed"))).rejects.toMatchObject({
-      reason: "conflict",
+      reason: "invalid",
     });
     expect(await NodeFSP.readFile(f.path("../private.txt"), "utf8")).toBe("outside");
   });
@@ -291,6 +291,22 @@ describe("project file sync", () => {
     await f.write("a.mov", "replaced");
     await expect(Array.fromAsync(scan.read(scan.entries[0]!))).rejects.toMatchObject({
       reason: "busy",
+    });
+  });
+
+  it("scans project text content for secrets on read and restore", async () => {
+    await using f = await fixture();
+    await f.write("notes.md", "token: synthetic value");
+    await f.write("safe.md", "ordinary notes");
+    const scan = await projectFiles(f.root, "full", []);
+    const notes = scan.entries.find((entry) => entry.path === "notes.md")!;
+    const safe = scan.entries.find((entry) => entry.path === "safe.md")!;
+    await expect(Array.fromAsync(scan.read(notes))).rejects.toMatchObject({
+      reason: "sensitive",
+    });
+    expect((await Array.fromAsync(scan.read(safe))).length).toBe(1);
+    await expect(scan.restore("copy.md", chunks("token: synthetic value"))).rejects.toMatchObject({
+      reason: "sensitive",
     });
   });
 

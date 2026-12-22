@@ -415,8 +415,8 @@ it.effect(
           emptyDirectories: [],
         }),
       );
-      const state = { config, bindings: [] };
-      const target = { projectId, cloudId, mode: "auto" as const };
+      const state = { config, bindings: [], projects: [] };
+      const target = { projectId, cloudId, mode: "auto" as const, direction: "download" as const };
       const link = Effect.gen(function* () {
         const preview = yield* syncProject(deps, state, target, true);
         assert.equal(preview.projectPreview.threads, 2);

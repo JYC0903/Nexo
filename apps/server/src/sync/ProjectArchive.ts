@@ -40,6 +40,8 @@ export type ProjectData = typeof projectData.Type;
 export interface ProjectHead {
   readonly revision: string;
   readonly data: ProjectData;
+  /** Other successors kept in OSS when the same parent had concurrent writes. */
+  readonly discarded?: ReadonlyArray<string>;
 }
 
 const decode = Schema.decodeUnknownOption(
@@ -146,7 +148,7 @@ export function projectArchive(store: ArchiveStore, recoveryKey: string) {
 
   async function read(dir: string, revision?: string): Promise<ProjectHead | undefined> {
     const prefix = dir + "项目配置/";
-    const children = new Map<string, string>();
+    const children = new Map<string, string[]>();
     const revisions = new Map<string, string>();
     for (const key of await store.list(prefix)) {
       if (key === prefix) continue;
@@ -154,28 +156,66 @@ export function projectArchive(store: ArchiveStore, recoveryKey: string) {
       const parent = match?.[1];
       const next = match?.[2];
       if (!parent || !next || next === root || revisions.has(next)) throw invalid();
-      if (children.has(parent)) throw conflict();
-      children.set(parent, next);
+      const list = children.get(parent);
+      if (list) list.push(next);
+      else children.set(parent, [next]);
       revisions.set(next, parent);
     }
     if (!children.size) return undefined;
-    let head = root;
-    let remaining = children.size;
-    while (children.has(head)) {
-      head = children.get(head)!;
-      remaining--;
+    let selected: string;
+    let discarded: string[] | undefined;
+    if (revision !== undefined) {
+      if (!revisions.has(revision)) throw new OssSyncError({ reason: "notFound" });
+      selected = revision;
+    } else {
+      let current = root;
+      const visited = new Set<string>([current]);
+      for (;;) {
+        const next = children.get(current);
+        if (!next?.length) break;
+        let chosen = next[0]!;
+        discarded = undefined;
+        if (next.length > 1) {
+          const updated = new Map<string, string>();
+          for (const candidate of next) {
+            const manifest = decode((await open(prefix + current + "-" + candidate)).toString());
+            if (Option.isNone(manifest) || manifest.value.parent !== current) throw invalid();
+            updated.set(candidate, manifest.value.data.updatedAt);
+          }
+          // Single-writer retries can leave two successors under one parent. Keep the newest;
+          // the other stays in OSS, unreferenced, rather than blocking every later sync.
+          chosen = next.toSorted((a, b) => {
+            const byTime = (updated.get(b) ?? "").localeCompare(updated.get(a) ?? "");
+            return byTime !== 0 ? byTime : b.localeCompare(a);
+          })[0]!;
+          discarded = next.filter((candidate) => candidate !== chosen);
+        }
+        if (visited.has(chosen)) throw invalid();
+        visited.add(chosen);
+        current = chosen;
+      }
+      if (!revisions.has(current)) throw invalid();
+      selected = current;
     }
-    if (remaining) throw invalid();
-    const selected = revision ?? head;
     const parent = revisions.get(selected);
     if (!parent) throw new OssSyncError({ reason: "notFound" });
+    // Verify the selected chain reaches the root without a cycle.
+    const chain = new Set<string>();
+    let step = selected;
+    while (step !== root) {
+      if (chain.has(step)) throw invalid();
+      chain.add(step);
+      const previous = revisions.get(step);
+      if (previous === undefined) throw invalid();
+      step = previous;
+    }
     const content = await open(prefix + parent + "-" + selected);
     const manifest = decode(content.toString());
     if (Option.isNone(manifest) || manifest.value.parent !== parent) throw invalid();
     const { data } = manifest.value;
     validate(data);
     if (directory(data.id, data.title) !== dir) throw invalid();
-    return { revision: selected, data };
+    return discarded ? { revision: selected, data, discarded } : { revision: selected, data };
   }
 
   async function list(id?: string, revision?: string) {
@@ -209,7 +249,7 @@ export function projectArchive(store: ArchiveStore, recoveryKey: string) {
     await write(path, content);
     // Two devices can both pass the preflight. Distinct immutable keys retain both successors.
     const published = await load(data.id);
-    if (published.revision !== revision) throw conflict();
+    if (published.revision !== revision || published.discarded?.length) throw conflict();
     return published;
   }
 

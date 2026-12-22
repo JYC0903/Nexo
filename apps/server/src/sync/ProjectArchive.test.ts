@@ -152,7 +152,14 @@ describe("ProjectArchive", () => {
     expect(
       [...objects.keys()].filter((k) => k.includes("/项目配置/" + base.revision + "-")),
     ).toHaveLength(2);
-    await expect(archive.load(id)).rejects.toMatchObject({ reason: "conflict" });
+    const head = await archive.load(id);
+    expect(head.discarded).toHaveLength(1);
+    const next = await archive.publish(
+      { ...first, files: [], updatedAt: "2026-12-18T03:00:00.000Z" },
+      head.revision,
+    );
+    expect(next.revision).not.toBe(head.revision);
+    expect((await archive.load(id)).revision).toBe(next.revision);
   });
 
   it("uses an OSS delimiter for directory discovery and handles long UTF-8 object names", async () => {

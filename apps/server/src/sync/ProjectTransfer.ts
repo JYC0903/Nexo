@@ -17,6 +17,15 @@ const decodePage = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Array
 export const encode = (data: unknown) => Buffer.from(JSON.stringify(data));
 const memoryPath = "记忆/项目.json";
 
+export async function digestLocalFile(
+  local: Files,
+  entry: Files["entries"][number],
+): Promise<string> {
+  const hash = NodeCrypto.createHash("sha256");
+  for await (const chunk of local.read(entry)) hash.update(chunk);
+  return hash.digest("hex");
+}
+
 export function projectTransfer(
   archive: Archive,
   id: string,
@@ -82,6 +91,8 @@ export function projectTransfer(
     for (const hash of file.chunks) {
       const bytes = await get("文件/" + file.path, hash);
       if (bytes.length !== Math.min(remaining, 8 * 1024 * 1024)) throw bad();
+      if (credentials.some((key) => key && bytes.includes(key)))
+        throw new OssSyncError({ reason: "sensitive" });
       remaining -= bytes.length;
       digest.update(bytes);
       yield bytes;
@@ -93,7 +104,7 @@ export function projectTransfer(
     local: Files,
     remote: ProjectData | undefined,
     base: ProjectData | undefined,
-    pullOnly: boolean,
+    direction: "upload" | "download",
   ) {
     const prior = new Map(base?.files.map((f) => [f.path, f.sha]));
     const cloud = new Map(remote?.files.map((f) => [f.path, f]));
@@ -124,46 +135,58 @@ export function projectTransfer(
     let bytes = 0;
     const checksums = new Map<string, string>();
     let scanned = 0;
-    for (const file of cloud.values()) {
-      progress("scan", ++scanned, cloud.size, file.path);
-      if (!local.accepts(file.path)) continue;
-      const here = entries.get(file.path);
+    for (const entry of entries.values()) {
+      if (!local.accepts(entry.path)) continue;
       count++;
-      bytes += file.size;
-      if (!here) {
-        downloads.push({ file });
-        continue;
+      bytes += entry.size;
+      if (direction === "upload") {
+        const current = cloud.get(entry.path);
+        if (current) {
+          const hash = NodeCrypto.createHash("sha256");
+          for await (const chunk of local.read(entry)) hash.update(chunk);
+          const digest = hash.digest("hex");
+          checksums.set(entry.path, digest);
+          if (digest === current.sha) continue;
+          bytes += entry.size - current.size;
+        }
+        uploads.push(entry);
       }
-      const hash = NodeCrypto.createHash("sha256");
-      for await (const chunk of local.read(here)) hash.update(chunk);
-      const digest = hash.digest("hex");
-      checksums.set(file.path, digest);
-      if (digest === file.sha) continue;
-      const before = prior.get(file.path);
-      if (before === digest) {
-        downloads.push({ file, previous: before });
-        continue;
-      }
-      if (file.sha !== before) {
+    }
+    if (direction === "download") {
+      for (const file of cloud.values()) {
+        progress("scan", ++scanned, cloud.size, file.path);
+        if (!local.accepts(file.path)) continue;
+        const here = entries.get(file.path);
+        count++;
+        bytes += file.size;
+        if (!here) {
+          downloads.push({ file });
+          continue;
+        }
+        const hash = NodeCrypto.createHash("sha256");
+        for await (const chunk of local.read(here)) hash.update(chunk);
+        const digest = hash.digest("hex");
+        checksums.set(file.path, digest);
+        if (digest === file.sha) continue;
+        const before = prior.get(file.path);
+        if (digest === before) {
+          downloads.push({ file, previous: before });
+          continue;
+        }
         conflicts++;
         downloads.push({ file });
       }
-      if (!pullOnly) {
-        uploads.push(here);
-        bytes += here.size - file.size;
-      }
     }
-    if (!pullOnly)
-      for (const entry of entries.values()) {
-        if (!cloud.has(entry.path)) {
-          count++;
-          bytes += entry.size;
-          uploads.push(entry);
-        }
-      }
-    const directories = new Set(remote?.emptyDirectories);
-    if (!pullOnly) for (const path of local.emptyDirectories) directories.add(path);
-    for (const path of [...directories, ...cloud.keys(), ...uploads.map((f) => f.path)]) {
+    const directories = new Set(
+      direction === "download"
+        ? (remote?.emptyDirectories ?? [])
+        : [...local.emptyDirectories, ...(remote?.emptyDirectories ?? [])],
+    );
+    const finalPaths =
+      direction === "download"
+        ? [...directories, ...cloud.keys()]
+        : [...directories, ...entries.keys()];
+    for (const path of finalPaths) {
       for (let i = path.indexOf("/"); i >= 0; i = path.indexOf("/", i + 1))
         directories.delete(path.slice(0, i));
     }
@@ -196,7 +219,8 @@ export function projectTransfer(
         if (result === "conflict" && (previous || !entries.has(file.path)))
           throw new OssSyncError({ reason: "conflict" });
       }
-      return { files: [...cloud.values()], emptyDirectories: [...directories].sort() };
+      const files = direction === "download" ? [...cloud.values()] : [...cloud.values()];
+      return { files, emptyDirectories: [...directories].sort() };
     }
     return {
       count,
@@ -204,6 +228,7 @@ export function projectTransfer(
       conflicts,
       apply,
       downloads: downloads.length,
+      uploads: uploads.length,
       signature: archive.hash(
         encode([
           [...checksums],
