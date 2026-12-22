@@ -2665,6 +2665,10 @@ export function createServerEnvironmentAtoms<R, E>(
       label: "environment-data:server:check-otlp-endpoint",
       tag: WS_METHODS.serverCheckOtlpEndpoint,
     }),
+    getCodeGoUsage: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:get-codego-usage",
+      tag: WS_METHODS.serverGetCodeGoUsage,
+    }),
     checkSecretSource: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:check-secret-source",
       tag: WS_METHODS.serverCheckSecretSource,

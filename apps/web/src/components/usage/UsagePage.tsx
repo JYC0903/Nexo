@@ -84,6 +84,7 @@ import {
   WorkspaceBreadcrumbText,
 } from "../WorkspaceBreadcrumb";
 import { WorkspacePageContainer } from "../WorkspacePageContainer";
+import { CodeGoUsage } from "./CodeGoUsage";
 import { UsageAccessQuestion, type UsageAccessPrompt } from "./UsageAccessDialog";
 import { UsageLimitsSection } from "./UsageLimits";
 import { UsagePriceOverrides } from "./UsagePriceOverrides";
@@ -186,7 +187,8 @@ function UsageModelDialogHost({
 export function UsagePage() {
   const [preferences, setPreferences] = useState(readUsagePagePreferences);
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
-  const hour12 = usePrimarySettings((settings) => resolveHour12(settings.timestampFormat));
+  const timestampFormat = usePrimarySettings((settings) => settings.timestampFormat);
+  const hour12 = resolveHour12(timestampFormat);
   const gt = useGT();
   const locale = useLocale();
   const m = useMessages();
@@ -542,6 +544,10 @@ export function UsagePage() {
 
         <ScrollArea className="min-h-0 flex-1" observeContent>
           <WorkspacePageContainer width="wide">
+            <CodeGoUsage
+              selectedEnvironmentIds={selectedEnvironmentIds}
+              timestampFormat={timestampFormat}
+            />
             {accessPrompts.length > 0 ? (
               <UsageAccessQuestion prompts={accessPrompts} />
             ) : selectedEnvironments.length === 0 ? (

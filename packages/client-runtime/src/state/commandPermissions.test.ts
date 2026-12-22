@@ -9,6 +9,7 @@ import { vi } from "vite-plus/test";
 import {
   AuthAccessReadScope,
   AuthAccessWriteScope,
+  AuthDiagnosticsReadScope,
   AuthEnvironmentMaintainScope,
   AuthOrchestrationOperateScope,
   AuthTerminalOperateScope,
@@ -20,6 +21,7 @@ import {
   EnvironmentId,
   ScheduledTaskId,
   WS_METHODS,
+  type AuthEnvironmentScope,
   type AuthSessionState,
   type PeerLinkSummary,
 } from "@t3tools/contracts";
@@ -124,6 +126,10 @@ describe("command permissions", () => {
 
   it.effect.each([
     {
+      method: WS_METHODS.serverGetCodeGoUsage,
+      scopes: [AuthProvidersManageScope, AuthDiagnosticsReadScope],
+    },
+    {
       method: WS_METHODS.serverCheckSecretSource,
       scopes: [AuthSettingsWriteScope, AuthProvidersManageScope],
     },
@@ -133,7 +139,7 @@ describe("command permissions", () => {
       const check = createCommandPermissions(runtime, method);
       registry.set(sessions(env), AsyncResult.success(grant(true)));
       expect(registry.get(check.permissionAtom(env))).toBe(false);
-      const hold = (held: typeof scopes) =>
+      const hold = (held: AuthEnvironmentScope[]) =>
         registry.set(
           sessions(env),
           AsyncResult.success({ ...grant(false), scopes: held, permissions: held }),

@@ -25,6 +25,46 @@ export const UsageProviderKind = Schema.Literals([
 ]);
 export type UsageProviderKind = typeof UsageProviderKind.Type;
 
+export const CodeGoUsageInput = Schema.Struct({
+  source: Schema.Literals(["claude", "codex"]),
+});
+export type CodeGoUsageInput = typeof CodeGoUsageInput.Type;
+
+const CodeGoRequestFailure = Schema.Literals(["unauthorized", "rateLimited", "unavailable"]);
+export const CodeGoUsageResult = Schema.Union([
+  Schema.Struct({ status: Schema.Union([Schema.Literal("unconfigured"), CodeGoRequestFailure]) }),
+  Schema.Struct({
+    status: Schema.Literal("ok"),
+    checkedAt: Schema.String,
+    walletUsd: Schema.Finite,
+    packsUsd: Schema.Finite,
+    totalUsd: Schema.Finite,
+    subscriptions: Schema.Array(
+      Schema.Struct({
+        id: Schema.Int,
+        title: Schema.String,
+        availableUsd: Schema.Finite,
+        expiresAt: Schema.NullOr(Schema.String),
+      }),
+    ),
+    logs: Schema.Array(
+      Schema.Struct({
+        id: Schema.Int,
+        createdAt: Schema.String,
+        model: Schema.String,
+        inputTokens: NonNegativeInt,
+        outputTokens: NonNegativeInt,
+        cachedTokens: NonNegativeInt,
+        costUsd: Schema.Finite,
+      }),
+    ),
+    spentUsd: Schema.Finite,
+    truncated: Schema.Boolean,
+    logsError: Schema.NullOr(CodeGoRequestFailure),
+  }),
+]);
+export type CodeGoUsageResult = typeof CodeGoUsageResult.Type;
+
 const USAGE_DAY_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
 
 export const UsageDay = TrimmedNonEmptyString.check(Schema.isPattern(USAGE_DAY_PATTERN)).pipe(

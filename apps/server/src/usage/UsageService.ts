@@ -13,6 +13,8 @@ import {
   type UsageSource,
   type UsagePricing,
   UsageSummary,
+  type CodeGoUsageInput,
+  type CodeGoUsageResult,
   type UsageSummaryInput,
   UsageReadError,
 } from "@t3tools/contracts";
@@ -47,6 +49,7 @@ import type {
   TranscriptUsageFormat,
   UsageRecord,
 } from "@t3tools/provider-core/server/usage";
+import { makeReadCodeGoUsage } from "./CodeGoUsage.ts";
 import { grokUsageFormat } from "./grokTranscriptUsage.ts";
 import {
   canonicalModelFilter,
@@ -307,6 +310,7 @@ const decodeCachedSources = Schema.decodeUnknownOption(
 export class UsageService extends Context.Service<
   UsageService,
   {
+    readonly readCodeGoUsage: (input: CodeGoUsageInput) => Effect.Effect<CodeGoUsageResult>;
     readonly readSummary: (input: UsageSummaryInput) => Effect.Effect<UsageSummary, UsageReadError>;
     readonly refreshRates: Effect.Effect<UsagePricing>;
   }
@@ -2496,7 +2500,8 @@ export const make = Effect.gen(function* () {
     return summary;
   });
 
-  return { readSummary, refreshRates, awaitPersisted } as const;
+  const readCodeGoUsage = yield* makeReadCodeGoUsage;
+  return { readCodeGoUsage, readSummary, refreshRates, awaitPersisted } as const;
 });
 
 const encodeRevisionPayload = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
