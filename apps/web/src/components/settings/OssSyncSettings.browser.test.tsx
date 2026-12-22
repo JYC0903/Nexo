@@ -191,7 +191,9 @@ it("uploads the selected local project after an internal preview and detects its
   await chooseSyncProject();
   expect(button("Preview project").query()).toBeNull();
   expect(screen.getByRole("combobox", { name: "File scope" }).query()).toBeNull();
-  expect(screen.container.textContent).toContain("Git repositories sync untracked files");
+  expect(screen.container.textContent).toContain(
+    "Git repositories sync conversations, memories and attachments only",
+  );
   await button("Upload selected projects (1)").click();
   expect(rpc.mock.calls.slice(1).map((call) => call[1].input)).toEqual([
     { type: "projectPreview", target: { projectId, mode: "auto", direction: "upload" } },
@@ -205,6 +207,25 @@ it("uploads the selected local project after an internal preview and detects its
   await button("Done").click();
   await expect.element(screen.getByRole("checkbox", { name: "Office" })).not.toBeChecked();
   expect(screen.container.textContent).toContain("Already linked");
+});
+
+it("selects linked local projects by default and offers fetching cloud changes on remote updates", async () => {
+  using rpc = vi
+    .spyOn(ossSync, "run")
+    .mockReturnValueOnce(success({ projectBindings: [projectBinding] }))
+    .mockReturnValueOnce(success({ projectPreview }))
+    .mockReturnValueOnce(Effect.fail(new OssSyncError({ reason: "remoteChanges" })))
+    .mockReturnValueOnce(success({ cloudProjects: [] }));
+  await using screen = await render(settings());
+  const button = (name: string) => screen.getByRole("button", { name, exact: true });
+  await expect.element(screen.getByRole("checkbox", { name: "Office" })).toBeChecked();
+  expect(screen.container.textContent).toContain(
+    "Git repository: conversations, memories and attachments only",
+  );
+  await button("Upload selected projects (1)").click();
+  await expect.element(button("Fetch cloud changes")).toBeVisible();
+  await button("Fetch cloud changes").click();
+  expect(rpc.mock.calls.at(-1)?.[1].input).toEqual({ type: "projectList" });
 });
 
 it("selects all local projects and syncs them one after another", async () => {

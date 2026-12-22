@@ -1,12 +1,20 @@
 import { IsoDateTime, NonNegativeInt, OssSyncError } from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import { archiveCipher, syncNote, type ArchiveStore } from "./SyncArchive.ts";
+import { OssStoreError } from "./OssStore.ts";
+import { archiveCipher, sha, syncNote, type ArchiveStore } from "./SyncArchive.ts";
 
 const idPattern = /^[a-f0-9]{32}$/;
 const digestPattern = /^[a-f0-9]{64}$/;
 const identifier = Schema.String.check(Schema.isPattern(idPattern));
 const digest = Schema.String.check(Schema.isPattern(digestPattern));
+const attachmentBlob = Schema.Struct({
+  id: Schema.String.check(Schema.isMaxLength(128), Schema.isPattern(/^[a-z0-9_-]+$/i)),
+  size: NonNegativeInt,
+  sha: digest,
+  chunks: Schema.Array(digest),
+});
+export type AttachmentBlob = typeof attachmentBlob.Type;
 const projectData = Schema.Struct({
   id: identifier,
   title: Schema.String,
@@ -35,6 +43,7 @@ const projectData = Schema.Struct({
       chunks: Schema.Array(digest),
     }),
   ),
+  attachments: Schema.optionalKey(Schema.Array(attachmentBlob)),
   emptyDirectories: Schema.optionalKey(Schema.Array(Schema.String)),
   memory: digest,
 });
@@ -52,6 +61,7 @@ const decode = Schema.decodeUnknownOption(
   ),
 );
 const isData = Schema.is(projectData);
+const isStoreError = Schema.is(OssStoreError);
 const root = "0".repeat(64);
 const invalid = () => new OssSyncError({ reason: "response" });
 const conflict = () => new OssSyncError({ reason: "conflict" });
@@ -89,7 +99,10 @@ function validate(data: ProjectData) {
                 position >= repair.through || position <= (repair.positions[index - 1] ?? -1),
             ))),
     ) ||
-    data.files.some((f) => f.chunks.length !== Math.ceil(f.size / (8 * 1024 * 1024)))
+    data.files.some((f) => f.chunks.length !== Math.ceil(f.size / (8 * 1024 * 1024))) ||
+    (data.attachments &&
+      (new Set(data.attachments.map((a) => a.id)).size !== data.attachments.length ||
+        data.attachments.some((a) => a.chunks.length !== Math.ceil(a.size / (8 * 1024 * 1024)))))
   )
     throw invalid();
 
@@ -116,7 +129,11 @@ export function projectArchive(store: ArchiveStore, recoveryKey: string) {
   const verified = new Set<string>();
 
   function object(id: string, title: string, path: string, digest: string) {
-    if (!relative(path) || !/^(文件|会话|记忆)\//.test(path) || !digestPattern.test(digest))
+    if (
+      !relative(path) ||
+      !/^(?:(?:文件|会话|记忆)\/|附件$)/.test(path) ||
+      !digestPattern.test(digest)
+    )
       throw invalid();
     const dir = directory(id, title);
     const key = dir + path + "/" + digest;
@@ -138,6 +155,30 @@ export function projectArchive(store: ArchiveStore, recoveryKey: string) {
   }
   const get = (id: string, title: string, path: string, digest: string) =>
     open(object(id, title, path, digest));
+
+  const plainVerified = new Set<string>();
+  // Attachment contents are stored unencrypted, keyed by their plain SHA-256.
+  async function putAttachment(id: string, title: string, data: Uint8Array) {
+    const digest = sha(data);
+    const key = object(id, title, "附件", digest);
+    if (!plainVerified.has(key)) {
+      try {
+        await store.put(key, data);
+      } catch (error) {
+        if (!isStoreError(error) || error.code !== "conflict") throw error;
+        const existing = await store.get(key);
+        if (sha(existing) !== digest) throw invalid();
+      }
+      plainVerified.add(key);
+    }
+    return digest;
+  }
+  async function getAttachment(id: string, title: string, digest: string) {
+    if (!digestPattern.test(digest)) throw invalid();
+    const data = await store.get(object(id, title, "附件", digest));
+    if (sha(data) !== digest) throw invalid();
+    return data;
+  }
 
   async function directories(id?: string) {
     const dirs = new Set<string>();
@@ -255,5 +296,5 @@ export function projectArchive(store: ArchiveStore, recoveryKey: string) {
     return published;
   }
 
-  return { list: () => list(), load, publish, put, get, hash };
+  return { list: () => list(), load, publish, put, get, hash, putAttachment, getAttachment };
 }

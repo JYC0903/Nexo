@@ -7,7 +7,7 @@
   "a880463be8ca5036": ["Cópias em conflito: ", ["files"]],
   "ee3c5f2d6a7afe74": "Este computador tem alterações que não foram enviadas. Envie-as primeiro em “Projetos locais” ou descarte-as antes de buscar.",
   "e22b1adb5a4193d1": "A nuvem tem alterações mais recentes. Busque-as primeiro em “Projetos na nuvem” e depois envie as suas.",
-  "37e4650ad5c319b4": "Envie conversas, memórias confirmadas de projeto e conversa e arquivos para a nuvem. Busque-os em “Projetos na nuvem” no outro computador.",
+  "78bb9dca07ee9274": "Upload conversations, attachments, confirmed memories, and non-Git project files to the cloud. Fetch them from Cloud projects on the other computer.",
   "8d6e815eebbab1ab": ["Buscar projetos selecionados (", ["count"], ")"],
   "335b8acd6e81ca13": "Primeiro baixe o repositório Git e depois selecione o projeto local correspondente. A primeira busca apenas baixa. As buscas seguintes baixam as alterações da nuvem.",
   "20e926ce1e2dd475": "Selecione o projeto local correspondente. A primeira busca apenas baixa. As buscas seguintes baixam as alterações da nuvem.",
@@ -19210,9 +19210,9 @@
   "a5c1aee697204304": "Data de criação",
   "a0d235e2e38f9a13": "Manual",
   "df77f42e14e64da4": ["Last synced ", ["time"]],
-  "cb11b37b116128df": "Git repositories sync untracked files. Other projects sync all eligible files.",
-  "de1bb09594b69d87": "All modes skip Git-tracked files (even with local edits), links and common credential files such as .env and SSH keys.",
-  "762e367500ab16c5": "OSS can see project, folder and file names. Contents are encrypted.",
+  "cb3a0e75a1941744": "Git repositories sync conversations, memories and attachments only. Other projects also sync eligible files.",
+  "747f8ed2660ef1a3": "Non-Git project files skip links and common credential files such as .env and SSH keys.",
+  "81120ad96baf3b81": "OSS can see project, folder and file names. Other contents are encrypted; chat attachments are uploaded without encryption.",
   "99b47e034c76733f": "Project sync requires permission to read and write files on this machine.",
   "cf75eca753221a56": "12 horas",
   "c9c17730fd1e34cc": "24 horas",
@@ -23799,5 +23799,8 @@
   ],
   "a30f97d7f85ecb99": "Selecionado",
   "65e6c0c6a542d202": "Verifique alterações locais ou na nuvem e tente novamente. Se este projeto já existir no OSS, vincule-o em Projetos na nuvem.",
-  "f8c9f7c9682a41db": ["Enviar projetos selecionados (", ["count"], ")"]
+  "f8c9f7c9682a41db": ["Enviar projetos selecionados (", ["count"], ")"],
+  "7c5f09ea9443de9a": "Fetch cloud changes",
+  "ac51e5f021c34832": "Git repository: conversations, memories and attachments only",
+  "2a4b7caf8cbd9bfd": "Non-Git project: also syncs eligible files"
 }

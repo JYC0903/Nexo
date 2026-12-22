@@ -4,6 +4,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { assert, it } from "@effect/vitest";
 import {
+  ChatAttachmentId,
   EventId,
   ProjectId,
   ProviderDriverKind,
@@ -126,6 +127,47 @@ it.effect("imports and appends text exactly once without running the model", () 
     assert.equal(projection.runs.length, 0);
     assert.equal(projection.turnItems.length, 3);
     assert.equal(projection.contextHandoffs.length, 0);
+  }).pipe(Effect.provide(layer)),
+);
+
+it.effect("imports attachment references and fills them into an existing import", () =>
+  Effect.gen(function* () {
+    const sync = yield* setup;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const threadId = yield* sync.apply(input);
+    const attachment = {
+      type: "image" as const,
+      id: ChatAttachmentId.make("s-thread-0b7b69e7-a1ae-4851-b578-db7106ffc64f"),
+      name: "shot.png",
+      mimeType: "image/png",
+      sizeBytes: 128,
+    };
+    const withAttachment = [{ ...input.messages[0], attachments: [attachment] }, input.messages[1]];
+    assert.equal(
+      yield* sync.apply({ ...input, threadId, baseCount: 2, messages: withAttachment }),
+      threadId,
+    );
+    assert.deepEqual((yield* sync.read(threadId)).messages, withAttachment);
+    const projection = yield* projections.getThreadProjection(threadId);
+    assert.deepEqual(projection.messages[0]?.attachments, [attachment]);
+    assert.deepEqual(
+      projection.turnItems[0]?.type === "user_message" ? projection.turnItems[0].attachments : [],
+      [attachment],
+    );
+    const fresh = yield* sync.apply({
+      ...input,
+      projectId: input.projectId,
+      syncId: "s-fresh",
+      messages: withAttachment,
+    });
+    const freshProjection = yield* projections.getThreadProjection(fresh);
+    assert.deepEqual(freshProjection.messages[0]?.attachments, [attachment]);
+    assert.deepEqual(
+      freshProjection.turnItems[0]?.type === "user_message"
+        ? freshProjection.turnItems[0].attachments
+        : [],
+      [attachment],
+    );
   }).pipe(Effect.provide(layer)),
 );
 

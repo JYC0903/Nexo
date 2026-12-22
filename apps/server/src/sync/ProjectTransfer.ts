@@ -1,9 +1,18 @@
-// oxlint-disable-next-line effecttsgo/node-builtin-import -- Stream file checksums without retaining large media in memory.
+// oxlint-disable effecttsgo/node-builtin-import -- Stream file checksums and attachment chunks without retaining large media in memory.
 import * as NodeCrypto from "node:crypto";
-import { OssSyncError, type OssProjectProgress, type ProjectId } from "@t3tools/contracts";
+import * as NodeFS from "node:fs";
+import * as NodeFSP from "node:fs/promises";
+import * as NodePath from "node:path";
+import {
+  OssSyncError,
+  type ChatAttachment,
+  type OssProjectProgress,
+  type ProjectId,
+} from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import type { ProjectData, projectArchive } from "./ProjectArchive.ts";
+import { resolveAttachmentPath } from "../attachmentStore.ts";
+import type { AttachmentBlob, ProjectData, projectArchive } from "./ProjectArchive.ts";
 import { syncMessage, syncNote, type SyncMessage } from "./SyncArchive.ts";
 import type { projectFiles } from "./SyncFiles.ts";
 
@@ -12,6 +21,9 @@ type FileRecord = ProjectData["files"][number];
 type Conversation = ProjectData["threads"][number];
 type Archive = ReturnType<typeof projectArchive>;
 const bad = () => new OssSyncError({ reason: "response" });
+const conflict = () => new OssSyncError({ reason: "conflict" });
+const busy = () => new OssSyncError({ reason: "busy" });
+const sensitive = () => new OssSyncError({ reason: "sensitive" });
 const decodeNotes = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Array(syncNote)));
 const decodePage = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Array(syncMessage)));
 export const encode = (data: unknown) => Buffer.from(JSON.stringify(data));
@@ -33,6 +45,7 @@ export function projectTransfer(
   credentials: readonly string[],
   report?: (progress: OssProjectProgress) => void,
   projectId?: ProjectId,
+  attachmentsDir = "",
 ) {
   function progress(
     phase: OssProjectProgress["phase"],
@@ -85,6 +98,151 @@ export function projectTransfer(
     return { id: key, title: name, pages, messages: rows.length };
   }
 
+  function attachmentEntries(messages: readonly SyncMessage[]) {
+    const seen = new Set<string>();
+    const result: ChatAttachment[] = [];
+    for (const message of messages) {
+      for (const attachment of message.attachments ?? []) {
+        if (attachment.type !== "image" && attachment.type !== "file") continue;
+        if (seen.has(attachment.id)) continue;
+        seen.add(attachment.id);
+        result.push(attachment);
+      }
+    }
+    return result;
+  }
+
+  async function readAttachmentInfo(path: string) {
+    try {
+      const info = await NodeFSP.lstat(path);
+      if (info.isSymbolicLink() || !info.isFile() || info.nlink !== 1) throw bad();
+      return info;
+    } catch (error) {
+      if (error && typeof error === "object" && "code" in error && error.code === "ENOENT")
+        return undefined;
+      throw error;
+    }
+  }
+
+  async function uploadAttachments(
+    messages: readonly SyncMessage[],
+    previous: readonly AttachmentBlob[] | undefined,
+  ): Promise<AttachmentBlob[]> {
+    const result = [...(previous ?? [])];
+    const indexes = new Map(result.map((blob, index) => [blob.id, index]));
+    const known = new Map(result.map((blob) => [blob.id, blob]));
+    const entries = attachmentEntries(messages);
+    for (const [index, attachment] of entries.entries()) {
+      progress("upload", index + 1, entries.length, attachment.name);
+      const knownBlob = known.get(attachment.id);
+      if (knownBlob && knownBlob.size === attachment.sizeBytes) continue;
+      const path = attachmentsDir ? resolveAttachmentPath({ attachmentsDir, attachment }) : null;
+      if (!path) continue;
+      const info = await readAttachmentInfo(path);
+      if (!info || info.size !== attachment.sizeBytes) continue;
+      const chunks: string[] = [];
+      const whole = NodeCrypto.createHash("sha256");
+      const handle = await NodeFSP.open(
+        path,
+        NodeFS.constants.O_RDONLY |
+          (NodeFS.constants.O_NOFOLLOW ?? 0) |
+          (NodeFS.constants.O_NONBLOCK ?? 0),
+      );
+      let total = 0;
+      try {
+        for (;;) {
+          const buffer = Buffer.allocUnsafe(8 * 1024 * 1024);
+          let offset = 0;
+          while (offset < buffer.length) {
+            const { bytesRead } = await handle.read(buffer, offset, buffer.length - offset);
+            if (!bytesRead) break;
+            offset += bytesRead;
+          }
+          if (!offset) break;
+          const chunk = buffer.subarray(0, offset);
+          if (credentials.some((key) => key && chunk.includes(key))) throw sensitive();
+          total += offset;
+          whole.update(chunk);
+          chunks.push(await archive.putAttachment(id, title, chunk));
+          if (offset < buffer.length) break;
+        }
+        const after = await handle.stat();
+        if (total !== info.size || after.size !== info.size || after.mtimeMs !== info.mtimeMs)
+          throw busy();
+      } finally {
+        await handle.close();
+      }
+      const sha = whole.digest("hex");
+      const blob = { id: attachment.id, size: info.size, sha, chunks };
+      const existing = indexes.get(attachment.id);
+      if (existing === undefined) {
+        indexes.set(attachment.id, result.length);
+        result.push(blob);
+      } else {
+        result[existing] = blob;
+      }
+      known.set(attachment.id, blob);
+    }
+    return result;
+  }
+
+  async function downloadAttachments(
+    blobs: readonly AttachmentBlob[],
+    messages: readonly SyncMessage[],
+  ) {
+    const byId = new Map<string, ChatAttachment>();
+    for (const message of messages)
+      for (const attachment of message.attachments ?? [])
+        if (!byId.has(attachment.id)) byId.set(attachment.id, attachment);
+    let written = 0;
+    for (const [index, blob] of blobs.entries()) {
+      const attachment = byId.get(blob.id);
+      if (!attachment || !attachmentsDir) continue;
+      if (attachment.sizeBytes !== blob.size) throw bad();
+      const path = resolveAttachmentPath({ attachmentsDir, attachment });
+      if (!path) continue;
+      const existing = await readAttachmentInfo(path);
+      if (existing) {
+        if (existing.size !== blob.size) throw conflict();
+        const current = NodeCrypto.createHash("sha256");
+        const stream = NodeFS.createReadStream(path);
+        for await (const chunk of stream) current.update(chunk as Uint8Array);
+        if (current.digest("hex") !== blob.sha) throw conflict();
+        continue;
+      }
+      progress("download", index + 1, blobs.length, attachment.name);
+      await NodeFSP.mkdir(NodePath.dirname(path), { recursive: true, mode: 0o700 });
+      const tmp = path + ".nexo-" + NodeCrypto.randomUUID();
+      const handle = await NodeFSP.open(tmp, "wx", 0o600);
+      try {
+        let remaining = blob.size;
+        const whole = NodeCrypto.createHash("sha256");
+        for (const hash of blob.chunks) {
+          const bytes = await archive.getAttachment(id, title, hash);
+          if (bytes.length !== Math.min(remaining, 8 * 1024 * 1024)) throw bad();
+          remaining -= bytes.length;
+          whole.update(bytes);
+          await handle.writeFile(bytes);
+        }
+        if (remaining || whole.digest("hex") !== blob.sha) throw bad();
+        await handle.sync();
+      } catch (error) {
+        await handle.close().catch(() => undefined);
+        await NodeFSP.rm(tmp, { force: true }).catch(() => undefined);
+        throw error;
+      }
+      await handle.close();
+      try {
+        await NodeFSP.rename(tmp, path);
+      } catch (error) {
+        await NodeFSP.rm(tmp, { force: true }).catch(() => undefined);
+        throw error;
+      }
+      written++;
+    }
+    return written;
+  }
+
   async function* chunks(file: FileRecord) {
     const digest = NodeCrypto.createHash("sha256");
     let remaining = file.size;
@@ -106,6 +264,17 @@ export function projectTransfer(
     base: ProjectData | undefined,
     direction: "upload" | "download",
   ) {
+    if (local.mode === "git")
+      return {
+        count: 0,
+        bytes: 0,
+        conflicts: 0,
+        conflictPaths: [] as string[],
+        apply: async () => ({ files: [], emptyDirectories: [] }),
+        downloads: 0,
+        uploads: 0,
+        signature: archive.hash(encode([[], [], []])),
+      };
     const prior = new Map(base?.files.map((f) => [f.path, f.sha]));
     const cloud = new Map(remote?.files.map((f) => [f.path, f]));
     const entries = new Map(local.entries.map((f) => [f.path, f]));
@@ -246,6 +415,8 @@ export function projectTransfer(
     messages,
     writeThread,
     planFiles,
+    uploadAttachments,
+    downloadAttachments,
     writeNotes: (bytes: Uint8Array) => put(memoryPath, bytes),
   };
 }

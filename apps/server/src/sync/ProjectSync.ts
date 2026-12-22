@@ -12,12 +12,14 @@ import * as Equal from "effect/Equal";
 import * as Option from "effect/Option";
 import type * as SqlClient from "effect/sql/SqlClient";
 import type { ProjectOperationError } from "../project/ProjectService.ts";
-import { projectArchive, type ProjectData } from "./ProjectArchive.ts";
+import { projectArchive, type AttachmentBlob, type ProjectData } from "./ProjectArchive.ts";
 import { planHistory } from "./ProjectHistory.ts";
 import { digestLocalFile, encode, projectTransfer } from "./ProjectTransfer.ts";
 import {
   createArchive,
   historyId,
+  sameMessageCore,
+  sameSyncMessages,
   sha,
   type ArchiveStore,
   type SyncMessage,
@@ -50,6 +52,7 @@ export type ProjectDeps = {
   sql: SqlClient.SqlClient;
   store: (config: OssSyncConfig) => ArchiveStore;
   device: string;
+  attachmentsDir?: string;
 };
 
 type Scanned = {
@@ -153,7 +156,15 @@ const scanProject = Effect.fn("OssSync.scan")(function* (
     files.emptyDirectories.some(sensitive)
   )
     return yield* fail("sensitive");
-  const transfer = projectTransfer(archive, id, title, credentials, report, projectId);
+  const transfer = projectTransfer(
+    archive,
+    id,
+    title,
+    credentials,
+    report,
+    projectId,
+    deps.attachmentsDir ?? "",
+  );
   const scope = { projectId };
   const items = (yield* readNotes(deps.sql, scope)).filter((n) => n.scope === "project");
   const incoming = remote ? yield* io(() => transfer.notes(remote.memory)) : [];
@@ -438,7 +449,11 @@ const planProject = Effect.fn("OssSync.plan")(function* (
         const priorCount = previous.messages;
         if (info.messages.length < priorCount || baseMessages.length < priorCount) return true;
         const prefix = baseMessages.slice(0, info.messages.length);
-        if (historyId(info.messages) !== historyId(prefix) || row.title !== info.title) return true;
+        if (
+          info.messages.some((message, index) => !sameMessageCore(message, prefix[index])) ||
+          row.title !== info.title
+        )
+          return true;
         const revision = previous.memoryRevision ?? bound.revision;
         if (!scan.baselines.has(revision)) {
           const old = yield* io(() => scan.archive.load(scan.id, revision));
@@ -497,6 +512,7 @@ type Applied = {
   readonly resources: {
     readonly files: ProjectData["files"];
     readonly emptyDirectories: string[];
+    readonly attachments?: readonly AttachmentBlob[];
   };
   readonly timestamp: string;
 };
@@ -510,6 +526,10 @@ const applyProject = Effect.fn("OssSync.apply")(function* (
   const { direction } = plan;
   let downloaded = plan.filePlan.downloads > 0;
   let processed = 0;
+  const cloudMessages: SyncMessage[] = [];
+  const uploadMessages: SyncMessage[] = [];
+  const syncThread = (input: Parameters<typeof deps.threads.apply>[0]) =>
+    deps.threads.apply(input).pipe(Effect.mapError(() => fail("conflict")));
   for (const key of scan.keys) {
     if (scan.skipped.has(key)) continue;
     const entry = scan.available.get(key);
@@ -533,6 +553,7 @@ const applyProject = Effect.fn("OssSync.apply")(function* (
     )
       return yield* fail("busy");
     const there = other ? yield* io(() => scan.transfer.messages(other, messages)) : [];
+    cloudMessages.push(...there);
     const priorCount = scan.conversations[key]?.messages ?? 0;
     if ((entry && messages.length < priorCount) || there.length < priorCount)
       return yield* fail("conflict");
@@ -545,27 +566,28 @@ const applyProject = Effect.fn("OssSync.apply")(function* (
     );
     if (!history) return yield* fail("conflict");
     let threadId = entry?.threadId;
-    if (direction === "upload" && history.messages.length > there.length && !scan.pullOnly) {
+    if (direction === "upload" && !scan.pullOnly) {
       // Only local changes cross to the cloud; remote progress must be fetched first.
-      if (history.messages.length < messages.length) return yield* fail("conflict");
-      const next = yield* io(() =>
-        scan.transfer.writeThread(key, here!.title, history.messages, other),
-      );
-      const repair = history.publishRepair ?? other?.repair;
-      scan.rows.set(key, { ...other, ...next, ...(repair ? { repair } : {}) });
-    } else if (direction === "download" && other && history.messages.length > messages.length) {
+      if (history.messages.length !== messages.length) return yield* fail("conflict");
+      if (!sameSyncMessages(history.messages, there)) {
+        const next = yield* io(() =>
+          scan.transfer.writeThread(key, here!.title, history.messages, other),
+        );
+        const repair = history.publishRepair ?? other?.repair;
+        scan.rows.set(key, { ...other, ...next, ...(repair ? { repair } : {}) });
+      }
+      uploadMessages.push(...history.messages);
+    } else if (direction === "download" && other && !sameSyncMessages(history.messages, messages)) {
       downloaded = true;
-      threadId = yield* deps.threads
-        .apply({
-          projectId: scan.projectId,
-          syncId: key,
-          title: other.title,
-          messages: history.messages,
-          baseCount: messages.length,
-          ...(history.applyRepair ? { repair: history.applyRepair } : {}),
-          ...(entry ? { threadId: entry.threadId } : {}),
-        })
-        .pipe(Effect.mapError(() => fail("conflict")));
+      threadId = yield* syncThread({
+        projectId: scan.projectId,
+        syncId: key,
+        title: other.title,
+        messages: history.messages,
+        baseCount: messages.length,
+        ...(history.applyRepair ? { repair: history.applyRepair } : {}),
+        ...(entry ? { threadId: entry.threadId } : {}),
+      });
     } else if (
       history.messages.length > messages.length ||
       history.messages.length > there.length
@@ -586,7 +608,26 @@ const applyProject = Effect.fn("OssSync.apply")(function* (
     scan.conversations[key] = { threadId, messages: row.messages };
   }
   const resources = yield* io(() => plan.filePlan.apply());
-  return { downloaded, resources, timestamp: DateTime.formatIso(yield* DateTime.now) };
+  let attachments = scan.remote?.attachments;
+  if (direction === "upload") {
+    attachments = yield* io(() =>
+      scan.transfer.uploadAttachments(uploadMessages, scan.remote?.attachments),
+    );
+  } else {
+    const blobs = scan.remote?.attachments ?? [];
+    if (blobs.length) {
+      const written = yield* io(() => scan.transfer.downloadAttachments(blobs, cloudMessages));
+      if (written > 0) downloaded = true;
+    }
+  }
+  return {
+    downloaded,
+    resources: {
+      ...resources,
+      ...(attachments?.length ? { attachments } : {}),
+    },
+    timestamp: DateTime.formatIso(yield* DateTime.now),
+  };
 });
 
 const publishProject = Effect.fn("OssSync.publish")(function* (
@@ -721,6 +762,7 @@ export const syncProject = Effect.fn("OssSync.project")(function* (
       resources: {
         files: scan.head.data.files,
         emptyDirectories: [...(scan.head.data.emptyDirectories ?? [])],
+        ...(scan.head.data.attachments?.length ? { attachments: scan.head.data.attachments } : {}),
       },
       timestamp: DateTime.formatIso(yield* DateTime.now),
     };

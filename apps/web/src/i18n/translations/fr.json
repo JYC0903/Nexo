@@ -7,7 +7,7 @@
   "a880463be8ca5036": ["Copies en conflit : ", ["files"]],
   "ee3c5f2d6a7afe74": "Cet ordinateur contient des modifications qui n'ont pas été envoyées. Envoyez-les d'abord depuis « Projets locaux », ou abandonnez-les avant de récupérer.",
   "e22b1adb5a4193d1": "Le cloud contient des modifications plus récentes. Récupérez-les d'abord depuis « Projets cloud », puis envoyez les vôtres.",
-  "37e4650ad5c319b4": "Envoyez les conversations, les mémoires confirmées de projet et de fil ainsi que les fichiers vers le cloud. Récupérez-les depuis « Projets cloud » sur l'autre ordinateur.",
+  "78bb9dca07ee9274": "Upload conversations, attachments, confirmed memories, and non-Git project files to the cloud. Fetch them from Cloud projects on the other computer.",
   "8d6e815eebbab1ab": ["Récupérer les projets sélectionnés (", ["count"], ")"],
   "335b8acd6e81ca13": "Récupérez d'abord le dépôt Git, puis sélectionnez son projet local. La première récupération ne fait que télécharger. Les suivantes téléchargent les modifications du cloud.",
   "20e926ce1e2dd475": "Sélectionnez le projet local correspondant. La première récupération ne fait que télécharger. Les suivantes téléchargent les modifications du cloud.",
@@ -19280,9 +19280,9 @@
   "a5c1aee697204304": "Date de création",
   "a0d235e2e38f9a13": "Manuel",
   "df77f42e14e64da4": ["Last synced ", ["time"]],
-  "cb11b37b116128df": "Git repositories sync untracked files. Other projects sync all eligible files.",
-  "de1bb09594b69d87": "All modes skip Git-tracked files (even with local edits), links and common credential files such as .env and SSH keys.",
-  "762e367500ab16c5": "OSS can see project, folder and file names. Contents are encrypted.",
+  "cb3a0e75a1941744": "Git repositories sync conversations, memories and attachments only. Other projects also sync eligible files.",
+  "747f8ed2660ef1a3": "Non-Git project files skip links and common credential files such as .env and SSH keys.",
+  "81120ad96baf3b81": "OSS can see project, folder and file names. Other contents are encrypted; chat attachments are uploaded without encryption.",
   "99b47e034c76733f": "Project sync requires permission to read and write files on this machine.",
   "cf75eca753221a56": "12 heures",
   "c9c17730fd1e34cc": "24 heures",
@@ -23898,5 +23898,8 @@
   ],
   "a30f97d7f85ecb99": "Sélectionné",
   "65e6c0c6a542d202": "Vérifiez les modifications locales ou cloud, puis réessayez. Si ce projet existe déjà dans OSS, associez-le depuis Projets cloud.",
-  "f8c9f7c9682a41db": ["Envoyer les projets sélectionnés (", ["count"], ")"]
+  "f8c9f7c9682a41db": ["Envoyer les projets sélectionnés (", ["count"], ")"],
+  "7c5f09ea9443de9a": "Fetch cloud changes",
+  "ac51e5f021c34832": "Git repository: conversations, memories and attachments only",
+  "2a4b7caf8cbd9bfd": "Non-Git project: also syncs eligible files"
 }

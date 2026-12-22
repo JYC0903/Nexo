@@ -50,7 +50,10 @@ function OssSyncPanel({ environmentId }: { environmentId: EnvironmentId }) {
   const request = useRef(0);
 
   const run = useStableCallback(
-    async (input: OssSyncInput, onItemError?: (message: string) => void) => {
+    async (
+      input: OssSyncInput,
+      onItemError?: (message: string, reason?: string | null) => void,
+    ) => {
       const ticket = ++request.current;
       setPending(input.type);
       setNotice(null);
@@ -66,7 +69,7 @@ function OssSyncPanel({ environmentId }: { environmentId: EnvironmentId }) {
           reason === "conflict" && (input.type === "projectPreview" || input.type === "projectSync")
             ? gt`Check for local or cloud changes, then try again. If this project already exists in OSS, link it from Cloud projects.`
             : syncFailure(reason, gt);
-        if (onItemError) onItemError(message);
+        if (onItemError) onItemError(message, typeof reason === "string" ? reason : null);
         else setNotice({ error: true, message });
         return null;
       }

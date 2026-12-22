@@ -1,6 +1,6 @@
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- Authenticated encryption and keyed content addressing at the storage boundary.
 import * as NodeCrypto from "node:crypto";
-import { IsoDateTime, NonNegativeInt, OssSyncError } from "@t3tools/contracts";
+import { ChatAttachment, IsoDateTime, NonNegativeInt, OssSyncError } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 import { OssStoreError, type createOssStore } from "./OssStore.ts";
 
@@ -10,6 +10,7 @@ const message = Schema.Struct({
   role: Schema.Literals(["user", "assistant"]),
   text: Schema.String,
   createdAt: IsoDateTime,
+  attachments: Schema.optionalKey(Schema.Array(ChatAttachment)),
 });
 export type SyncMessage = typeof message.Type;
 const file = Schema.Struct({ path: Schema.String, blob: digest, size: NonNegativeInt });
@@ -49,8 +50,52 @@ export const newSyncId = () => NodeCrypto.randomBytes(16).toString("hex");
 export const sha = (value: Uint8Array | string) =>
   NodeCrypto.createHash("sha256").update(value).digest("hex");
 export function historyId(messages: readonly SyncMessage[]) {
-  return sha(json(messages.map(({ role, text, createdAt }) => [role, text, createdAt])));
+  return sha(
+    json(
+      messages.map(({ role, text, createdAt, attachments }) => {
+        const base = [role, text, createdAt];
+        if (!attachments?.length) return base;
+        return [
+          ...base,
+          attachments.map((attachment) => [
+            attachment.type,
+            attachment.id,
+            attachment.name,
+            attachment.mimeType,
+            attachment.sizeBytes,
+          ]),
+        ];
+      }),
+    ),
+  );
 }
+/** Attachment metadata identity; blob digests are transport details. */
+export const sameAttachments = (
+  a: readonly ChatAttachment[] | undefined,
+  b: readonly ChatAttachment[] | undefined,
+) => {
+  const left = a ?? [];
+  const right = b ?? [];
+  return (
+    left.length === right.length &&
+    left.every((attachment, index) => {
+      const other = right[index];
+      return (
+        attachment.type === other?.type &&
+        attachment.id === other.id &&
+        attachment.name === other.name &&
+        attachment.mimeType === other.mimeType &&
+        attachment.sizeBytes === other.sizeBytes
+      );
+    })
+  );
+};
+export const sameMessageCore = (a: SyncMessage, b: SyncMessage | undefined) =>
+  a.role === b?.role && a.createdAt === b?.createdAt && a.text === b?.text;
+const sameSyncMessage = (a: SyncMessage, b: SyncMessage | undefined) =>
+  sameMessageCore(a, b) && sameAttachments(a.attachments, b?.attachments);
+export const sameSyncMessages = (a: readonly SyncMessage[], b: readonly SyncMessage[]) =>
+  a.length === b.length && a.every((message, index) => sameSyncMessage(message, b[index]));
 
 function parseRevision(path: string) {
   const parts = /^nexo-v1\/index\/([a-f0-9]{32})\/([a-f0-9]{64})-([a-f0-9]{64})$/.exec(path);

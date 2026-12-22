@@ -1,6 +1,6 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
-import { ProjectId, ThreadId } from "@t3tools/contracts";
+import { ChatAttachmentId, ProjectId, ThreadId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
@@ -63,6 +63,7 @@ const setup = Effect.gen(function* () {
   };
   const device = Effect.fn("test.device")(function* (name: string) {
     const workspace = { root: yield* fs.makeTempDirectoryScoped({ prefix: "nexo-sync-" }) };
+    const attachmentsDir = yield* fs.makeTempDirectoryScoped({ prefix: "nexo-sync-attachments-" });
     const projectId = ProjectId.make(name);
     const threadId = ThreadId.make(name + "-thread");
     const messages: SyncMessage[] = [];
@@ -79,6 +80,7 @@ const setup = Effect.gen(function* () {
         { id: projectId, title: "Shared", workspaceRoot: workspace.root },
       ]),
       projectRoot: () => Effect.succeed(workspace.root),
+      attachmentsDir,
       device: name + "-host",
       secrets: {
         get: (key) =>
@@ -153,6 +155,7 @@ const setup = Effect.gen(function* () {
       projectTarget,
       target,
       workspace,
+      attachmentsDir,
       report,
       messages,
       values,
@@ -493,6 +496,45 @@ it.effect("relays turns and repairs in one direction and reports no changes on r
     assert.equal((yield* a.project("upload")).result, "unchanged");
     assert.equal((yield* b.project("download")).result, "unchanged");
     assert.equal(objects.size, count);
+  }).pipe(Effect.provide(layer)),
+);
+
+it.effect("syncs chat attachments unencrypted and restores them on the other device", () =>
+  Effect.gen(function* () {
+    const { a, b, fs, objects } = yield* setup;
+    const path = yield* Path.Path;
+    yield* a.save;
+    yield* b.save;
+    const attachmentId = ChatAttachmentId.make(
+      "office-thread-0b7b69e7-a1ae-4851-b578-db7106ffc64f",
+    );
+    const bytes = "unencrypted attachment bytes";
+    yield* fs.writeFileString(path.join(a.attachmentsDir, `${attachmentId}.png`), bytes);
+    a.messages.push({
+      ...message(0),
+      attachments: [
+        {
+          type: "image",
+          id: attachmentId,
+          name: "shot.png",
+          mimeType: "image/png",
+          sizeBytes: Buffer.byteLength(bytes),
+        },
+      ],
+    });
+    const sent = yield* a.project("upload");
+    const id = sent.projectBindings![0]!.cloudId;
+    assert.isTrue(
+      [...objects].some(
+        ([key, data]) => key.includes("/附件/") && Buffer.from(data).toString() === bytes,
+      ),
+    );
+    yield* b.project("download", id);
+    assert.deepEqual(b.messages, a.messages);
+    assert.equal(
+      yield* fs.readFileString(path.join(b.attachmentsDir, `${attachmentId}.png`)),
+      bytes,
+    );
   }).pipe(Effect.provide(layer)),
 );
 

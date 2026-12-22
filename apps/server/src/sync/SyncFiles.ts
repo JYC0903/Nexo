@@ -425,32 +425,40 @@ export async function projectFiles(
     const checkIndex = await gitIndex(base);
     if (mode === "git" && !checkIndex) throw fail("invalid");
     const selected: "git" | "full" = mode === "auto" ? (checkIndex ? "git" : "full") : mode;
-    const blocked = checkIndex ? await tracked(base, []) : new Set<string>();
-    for (const nested of nestedRoots) {
-      if (!NodePath.isAbsolute(nested) || isNetworkPath(nested)) continue;
-      // A project may be registered through an alias, or its folder may not exist yet.
-      const canonical = await NodeFSP.realpath(nested).catch(() => nested);
-      for (const [parent, child] of [
-        [root, nested],
-        [base, nested],
-        [base, canonical],
-      ] as const) {
-        const relative = NodePath.relative(
-          fold(NodePath.resolve(parent)),
-          fold(NodePath.resolve(child)),
-        );
-        if (
-          relative &&
-          relative !== ".." &&
-          !relative.startsWith(".." + NodePath.sep) &&
-          !NodePath.isAbsolute(relative)
-        )
-          blocked.add(relative.split(NodePath.sep).join("/"));
+    // Git projects keep code and generated artifacts in Git; only conversations and memories sync.
+    const gitOnly = selected === "git";
+    const blocked = gitOnly
+      ? new Set<string>()
+      : checkIndex
+        ? await tracked(base, [])
+        : new Set<string>();
+    if (!gitOnly)
+      for (const nested of nestedRoots) {
+        if (!NodePath.isAbsolute(nested) || isNetworkPath(nested)) continue;
+        // A project may be registered through an alias, or its folder may not exist yet.
+        const canonical = await NodeFSP.realpath(nested).catch(() => nested);
+        for (const [parent, child] of [
+          [root, nested],
+          [base, nested],
+          [base, canonical],
+        ] as const) {
+          const relative = NodePath.relative(
+            fold(NodePath.resolve(parent)),
+            fold(NodePath.resolve(child)),
+          );
+          if (
+            relative &&
+            relative !== ".." &&
+            !relative.startsWith(".." + NodePath.sep) &&
+            !NodePath.isAbsolute(relative)
+          )
+            blocked.add(relative.split(NodePath.sep).join("/"));
+        }
       }
-    }
     // Dependency and build directories are never project materials, even without Git.
     const allowed = (name: string) => portable(name) && !buildOutput.test(name);
     function accepts(path: string) {
+      if (gitOnly) return false;
       let key = "";
       for (const part of path.split("/")) {
         if (!allowed(part)) return false;
@@ -499,8 +507,10 @@ export async function projectFiles(
       if (checkIndex) await checkIndex();
       else if (await stat(NodePath.join(base, ".git"))) throw fail("busy");
     }
-    await walk(base, "");
-    await verifyIndex();
+    if (!gitOnly) {
+      await walk(base, "");
+      await verifyIndex();
+    }
     async function destination(path: string) {
       if (!accepts(path)) throw fail("invalid");
       await verifyIndex();

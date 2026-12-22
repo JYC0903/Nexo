@@ -7,7 +7,7 @@
   "a880463be8ca5036": ["Conflict copies: ", ["files"]],
   "ee3c5f2d6a7afe74": "This computer has changes that were not uploaded. Upload them from Local projects first, or discard them before fetching.",
   "e22b1adb5a4193d1": "The cloud has newer changes. Fetch them from Cloud projects first, then upload.",
-  "37e4650ad5c319b4": "Upload conversations, confirmed project and thread memories, and files to the cloud. Fetch them from Cloud projects on the other computer.",
+  "78bb9dca07ee9274": "Upload conversations, attachments, confirmed memories, and non-Git project files to the cloud. Fetch them from Cloud projects on the other computer.",
   "8d6e815eebbab1ab": ["Fetch selected projects (", ["count"], ")"],
   "335b8acd6e81ca13": "Pull the Git repository first, then select its local project. The first fetch only downloads. Later fetches download cloud changes.",
   "20e926ce1e2dd475": "Select the matching local project. The first fetch only downloads. Later fetches download cloud changes.",
@@ -18956,9 +18956,9 @@
   "a5c1aee697204304": "Created at",
   "a0d235e2e38f9a13": "Manual",
   "df77f42e14e64da4": ["Last synced ", ["time"]],
-  "cb11b37b116128df": "Git repositories sync untracked files. Other projects sync all eligible files.",
-  "de1bb09594b69d87": "All modes skip Git-tracked files (even with local edits), links and common credential files such as .env and SSH keys.",
-  "762e367500ab16c5": "OSS can see project, folder and file names. Contents are encrypted.",
+  "cb3a0e75a1941744": "Git repositories sync conversations, memories and attachments only. Other projects also sync eligible files.",
+  "747f8ed2660ef1a3": "Non-Git project files skip links and common credential files such as .env and SSH keys.",
+  "81120ad96baf3b81": "OSS can see project, folder and file names. Other contents are encrypted; chat attachments are uploaded without encryption.",
   "99b47e034c76733f": "Project sync requires permission to read and write files on this machine.",
   "cf75eca753221a56": "12-hour",
   "c9c17730fd1e34cc": "24-hour",
@@ -23482,5 +23482,8 @@
   ],
   "a30f97d7f85ecb99": "Selected",
   "65e6c0c6a542d202": "Check for local or cloud changes, then try again. If this project already exists in OSS, link it from Cloud projects.",
-  "f8c9f7c9682a41db": ["Upload selected projects (", ["count"], ")"]
+  "f8c9f7c9682a41db": ["Upload selected projects (", ["count"], ")"],
+  "7c5f09ea9443de9a": "Fetch cloud changes",
+  "ac51e5f021c34832": "Git repository: conversations, memories and attachments only",
+  "2a4b7caf8cbd9bfd": "Non-Git project: also syncs eligible files"
 }

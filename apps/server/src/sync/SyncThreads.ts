@@ -7,9 +7,9 @@ import {
   isDelegatedAppThread,
   isListedThreadLineage,
   isRuntimeModeAbove,
+  type OrchestrationV2ConversationMessage,
   type OrchestrationV2DomainEvent,
   type OrchestrationV2TurnItem,
-  type OrchestratorMcpImportedMessage,
   type ProjectId,
   ProviderInstanceId,
   resolveProjectProviderInstanceEnabled,
@@ -33,6 +33,7 @@ import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import type { ProjectData } from "./ProjectArchive.ts";
+import { sameAttachments, type SyncMessage } from "./SyncArchive.ts";
 
 export class SyncThreadError extends Schema.TaggedError<SyncThreadError>()("SyncThreadError", {
   reason: Schema.String,
@@ -47,11 +48,22 @@ interface ApplyInput {
   readonly threadId?: ThreadId;
   readonly syncId: string;
   readonly title: string;
-  readonly messages: ReadonlyArray<OrchestratorMcpImportedMessage>;
+  readonly messages: ReadonlyArray<SyncMessage>;
   readonly baseCount: number;
   readonly handoffId?: string;
   readonly repair?: NonNullable<ProjectData["threads"][number]["repair"]>;
 }
+
+const sameCore = (a: SyncMessage, b: SyncMessage | undefined) =>
+  a.role === b?.role && a.text === b.text && a.createdAt === b.createdAt;
+const sameMessage = (a: SyncMessage, b: SyncMessage | undefined) =>
+  sameCore(a, b) && sameAttachments(a.attachments, b?.attachments);
+const importedMessage = (message: SyncMessage) => ({
+  role: message.role,
+  text: message.text,
+  createdAt: message.createdAt,
+  ...(message.attachments?.length ? { attachments: message.attachments } : {}),
+});
 
 const changed = () => new SyncThreadError({ reason: "The conversation changed. Sync again." });
 
@@ -115,7 +127,8 @@ export const makeSyncThreads = Effect.gen(function* () {
     const nodeRoots = new Map(nodes.map((node) => [node.id, node.rootNodeId]));
     // Only root dialogue crosses machines. In particular do not serialize provider state,
     // tool calls, reasoning, files, other users' messages, or synthetic automation prompts.
-    const messages: OrchestratorMcpImportedMessage[] = [];
+    const messages: SyncMessage[] = [];
+    const rawMessages: OrchestrationV2ConversationMessage[] = [];
     const legacyIndices: number[] = [];
     const messageIds: string[] = [];
     for (const m of records.messages) {
@@ -130,7 +143,7 @@ export const makeSyncThreads = Effect.gen(function* () {
         m.senderThreadId ||
         m.delegatedCompletion ||
         m.idleCompaction ||
-        !m.text.trim() ||
+        (!m.text.trim() && m.attachments.length === 0) ||
         (m.role === "user" && m.createdBy !== "user")
       )
         continue;
@@ -143,12 +156,22 @@ export const makeSyncThreads = Effect.gen(function* () {
               nodeRoots.get(m.nodeId) !== roots.get(m.runId))
       )
         continue;
-      if (m.runId === null || m.nodeId === null || m.nodeId === roots.get(m.runId))
+      // The old exporter skipped empty-text messages, including attachment-only messages.
+      if (
+        m.text.trim() &&
+        (m.runId === null || m.nodeId === null || m.nodeId === roots.get(m.runId))
+      )
         legacyIndices.push(messages.length);
       messageIds.push(m.id);
-      messages.push({ role: m.role, text: m.text, createdAt: DateTime.formatIso(m.createdAt) });
+      rawMessages.push(m);
+      messages.push({
+        role: m.role,
+        text: m.text,
+        createdAt: DateTime.formatIso(m.createdAt),
+        ...(m.attachments.length ? { attachments: m.attachments } : {}),
+      });
     }
-    return { thread, runs, messages, legacyIndices, messageIds };
+    return { thread, runs, messages, rawMessages, legacyIndices, messageIds };
   });
 
   const read = Effect.fn("SyncThreads.read")(function* (threadId: ThreadId) {
@@ -196,12 +219,17 @@ export const makeSyncThreads = Effect.gen(function* () {
           : settings.defaultRuntimeMode,
       interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
       linkOrigin: undefined,
-      messages: input.messages,
+      messages: input.messages.map(importedMessage),
     });
   });
 
   const apply = Effect.fn("SyncThreads.apply")(function* (input: ApplyInput) {
-    if (input.messages.some((m) => !m.text.trim() || Option.isNone(DateTime.make(m.createdAt)))) {
+    if (
+      input.messages.some(
+        (m) =>
+          (!m.text.trim() && !m.attachments?.length) || Option.isNone(DateTime.make(m.createdAt)),
+      )
+    ) {
       return yield* new SyncThreadError({ reason: "Invalid conversation history." });
     }
     let threadId = input.threadId;
@@ -212,40 +240,43 @@ export const makeSyncThreads = Effect.gen(function* () {
     }
 
     const sequence = yield* sink.latestSequence({ threadId });
-    const { thread, runs, messages, messageIds } = yield* load(threadId);
+    const { thread, runs, messages, rawMessages, messageIds } = yield* load(threadId);
     // Recheck the complete prefix locally. A retried download after an interrupted
     // bookkeeping write may already have landed, but divergent history is never replaced.
     if (thread.projectId !== input.projectId) return yield* changed();
-    const matches = (m: OrchestratorMcpImportedMessage, i: number) => {
-      const other = input.messages[i];
-      return m.role === other?.role && m.text === other.text && m.createdAt === other.createdAt;
-    };
-    if (messages.length === input.messages.length && messages.every(matches)) return threadId;
+    if (
+      messages.length === input.messages.length &&
+      messages.every((m, i) => sameMessage(m, input.messages[i]))
+    )
+      return threadId;
     const { repair } = input;
     const inserted = repair ? repair.through - repair.positions.length : 0;
+    const inputIndex = (i: number) => repair?.positions[i] ?? i + inserted;
     if (
       messages.length !== input.baseCount ||
       (repair &&
         (thread.historyOrigin !== "v1_import" ||
           inserted <= 0 ||
           repair.positions.length > messages.length)) ||
-      !messages.every((m, i) => matches(m, repair?.positions[i] ?? i + inserted))
+      !messages.every((m, i) => sameCore(m, input.messages[inputIndex(i)]))
     )
       return yield* changed();
 
     const now = yield* DateTime.now;
     const last = runs.at(-1);
     const events: OrchestrationV2DomainEvent[] = [];
+    const items: OrchestrationV2TurnItem[] = [];
     let nextIndex = input.baseCount;
-    const append = (message: OrchestratorMcpImportedMessage) =>
-      events.push(
-        ...importedMessageEvents({
-          prefix: "nexo-sync",
-          threadId,
-          index: nextIndex++,
-          message,
-        }),
-      );
+    const append = (message: SyncMessage) => {
+      const added = importedMessageEvents({
+        prefix: "nexo-sync",
+        threadId,
+        index: nextIndex++,
+        message: importedMessage(message),
+      });
+      events.push(...added);
+      for (const event of added) if (event.type === "turn-item.updated") items.push(event.payload);
+    };
     let reflow = 0;
     if (repair) {
       const { turnItems } = yield* threads.getThreadRecords(threadId, ["turnItems"], {
@@ -265,7 +296,8 @@ export const makeSyncThreads = Effect.gen(function* () {
 
       // Keep the imported ids. Move only the run-less prefix within its original
       // range, interleaving the missing replies ahead of any native runs.
-      const retain = (item: OrchestrationV2TurnItem) =>
+      const retain = (item: OrchestrationV2TurnItem) => {
+        items.push(item);
         events.push({
           id: EventId.make(`nexo-sync:restore:${sequence}:${item.id}`),
           threadId,
@@ -273,6 +305,7 @@ export const makeSyncThreads = Effect.gen(function* () {
           occurredAt: now,
           payload: item,
         });
+      };
       let prior = 0;
       for (let i = 0; i < repair.through; i++) {
         if (repair.positions[prior] === i) retain(imported[prior++]!);
@@ -282,13 +315,53 @@ export const makeSyncThreads = Effect.gen(function* () {
       reflow = imported.length + inserted;
     }
     for (const message of input.messages.slice(input.baseCount + inserted)) append(message);
-    const items = events.flatMap((e) => (e.type === "turn-item.updated" ? [e.payload] : []));
+    // Attachment metadata on already-imported messages can be filled in by a later upload.
+    const attachmentUpdates = messages.flatMap((message, i) => {
+      const incoming = input.messages[inputIndex(i)];
+      if (
+        !incoming ||
+        !incoming.attachments?.length ||
+        sameAttachments(message.attachments, incoming.attachments)
+      )
+        return [];
+      return [{ message, raw: rawMessages[i], incoming, messageId: messageIds[i] }];
+    });
+    if (attachmentUpdates.length) {
+      const { turnItems } = yield* threads.getThreadRecords(threadId, ["turnItems"], {
+        turnItemTypes: ["user_message", "assistant_message"],
+      });
+      for (const [i, update] of attachmentUpdates.entries()) {
+        if (!update.raw || !update.messageId) return yield* changed();
+        const attachments = update.incoming.attachments ?? [];
+        events.push({
+          id: EventId.make(`nexo-sync:attachment-message:${threadId}:${sequence}:${i}`),
+          threadId,
+          type: "message.updated",
+          occurredAt: now,
+          payload: { ...update.raw, attachments, updatedAt: now },
+        });
+        const item = turnItems.find(
+          (candidate) =>
+            (candidate.type === "user_message" || candidate.type === "assistant_message") &&
+            candidate.messageId === update.messageId,
+        );
+        if (item?.type === "user_message" || item?.type === "assistant_message") {
+          events.push({
+            id: EventId.make(`nexo-sync:attachment-item:${threadId}:${sequence}:${i}`),
+            threadId,
+            type: "turn-item.updated",
+            occurredAt: now,
+            payload: { ...item, attachments, updatedAt: now },
+          });
+        }
+      }
+    }
     // The first run on an imported conversation already consumes its run-less history.
     // A resumed local provider session instead needs the newly arrived suffix once.
     const toProviderThreadId =
       thread.activeProviderThreadId ??
       runs.findLast((run) => run.providerThreadId != null)?.providerThreadId;
-    if (last && toProviderThreadId) {
+    if (items.length > 0 && last && toProviderThreadId) {
       const handoff = yield* handoffs.prepareLegacyImport({
         threadId,
         targetRunId: IdAllocator.derive.run({ threadId, ordinal: last.ordinal + 1 }),

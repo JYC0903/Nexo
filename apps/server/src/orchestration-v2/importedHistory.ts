@@ -3,6 +3,7 @@ import {
   MessageId,
   type ThreadId,
   TurnItemId,
+  type ChatAttachment,
   type OrchestrationV2ConversationMessage,
   type OrchestrationV2DomainEvent,
   type OrchestrationV2TurnItem,
@@ -14,6 +15,7 @@ export interface ImportedHistoryMessage {
   readonly role: "user" | "assistant" | "reasoning";
   readonly text: string;
   readonly createdAt: string;
+  readonly attachments?: ReadonlyArray<ChatAttachment>;
 }
 
 /**
@@ -68,11 +70,12 @@ export function importedMessageEvents(input: {
     nodeId: null,
     role: input.message.role,
     text: input.message.text,
-    attachments: [],
+    attachments: [...(input.message.attachments ?? [])],
     streaming: false,
     createdAt: at,
     updatedAt: at,
   };
+  const attachments = input.message.attachments ?? [];
   const turnItem: OrchestrationV2TurnItem =
     input.message.role === "user"
       ? {
@@ -83,13 +86,14 @@ export function importedMessageEvents(input: {
           messageId,
           inputIntent: "turn_start",
           text: input.message.text,
-          attachments: [],
+          attachments: [...attachments],
         }
       : {
           ...common,
           type: "assistant_message",
           messageId,
           text: input.message.text,
+          ...(attachments.length ? { attachments: [...attachments] } : {}),
           streaming: false,
         };
   return [

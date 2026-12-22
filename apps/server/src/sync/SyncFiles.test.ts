@@ -165,7 +165,7 @@ async function* chunks(...values: string[]) {
 }
 
 describe("project file sync", () => {
-  it("uses the Git index, not ignore rules, and invalidates a scan after staging", async () => {
+  it("skips all project files in Git repositories", async () => {
     await using f = await fixture();
     await expect(projectFiles(f.root, "git", [])).rejects.toMatchObject({ reason: "invalid" });
     await f.git("init", "-b", "main");
@@ -188,8 +188,11 @@ describe("project file sync", () => {
       await f.write(name, "data");
     const scan = await projectFiles(f.root, "auto", []);
     expect(scan.mode).toBe("git");
-    expect(scan.entries.map((e) => e.path)).toEqual(["draft.ts", "材料/汇报.pptx"]);
+    expect(scan.entries).toEqual([]);
+    expect(scan.emptyDirectories).toEqual([]);
     expect(scan.accepts("SRC/main.ts")).toBe(false);
+    expect(scan.accepts("draft.ts")).toBe(false);
+    expect(scan.accepts("材料/汇报.pptx")).toBe(false);
     const subproject = await projectFiles(f.path("src"), "auto", []);
     expect(subproject.mode).toBe("git");
     expect(subproject.accepts("main.ts")).toBe(false);
@@ -197,14 +200,10 @@ describe("project file sync", () => {
     await expect(
       scan.restore("src/main.ts", chunks("overwrite"), sha("modified")),
     ).rejects.toMatchObject({ reason: "invalid" });
-    expect(await NodeFSP.readFile(f.path("src/main.ts"), "utf8")).toBe("modified");
-    await f.git("add", "--", "draft.ts");
-    await expect(Array.fromAsync(scan.read(scan.entries[0]!))).rejects.toMatchObject({
-      reason: "busy",
-    });
     await expect(scan.restore("draft.ts", chunks("new"), sha("data"))).rejects.toMatchObject({
-      reason: "busy",
+      reason: "invalid",
     });
+    expect(await NodeFSP.readFile(f.path("src/main.ts"), "utf8")).toBe("modified");
     expect(await NodeFSP.readFile(f.path("draft.ts"), "utf8")).toBe("data");
   });
 

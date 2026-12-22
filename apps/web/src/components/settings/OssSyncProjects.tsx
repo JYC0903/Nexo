@@ -37,6 +37,7 @@ type BatchRow = {
   title: string;
   status: "pending" | "running" | "done" | "error";
   message?: string | undefined;
+  reason?: string | null | undefined;
   summary?: OssSyncSnapshot["projectPreview"];
 };
 
@@ -45,7 +46,15 @@ type Batch = {
   running: boolean;
 };
 
-function BatchPanel({ batch, onDone }: { batch: Batch; onDone: () => void }) {
+function BatchPanel({
+  batch,
+  onDone,
+  onGoCloud,
+}: {
+  batch: Batch;
+  onDone: () => void;
+  onGoCloud?: (() => void) | undefined;
+}) {
   const gt = useGT();
   const completed = batch.rows.filter(
     (row) => row.status === "done" || row.status === "error",
@@ -83,9 +92,16 @@ function BatchPanel({ batch, onDone }: { batch: Batch; onDone: () => void }) {
               </>
             )}
             {row.status === "error" ? (
-              <p role="alert" className="text-xs text-destructive">
-                {row.message}
-              </p>
+              <div className="space-y-1">
+                <p role="alert" className="text-xs text-destructive">
+                  {row.message}
+                </p>
+                {row.reason === "remoteChanges" && onGoCloud && (
+                  <Button size="xs" variant="outline" onClick={onGoCloud}>
+                    {gt`Fetch cloud changes`}
+                  </Button>
+                )}
+              </div>
             ) : (
               <p className="text-xs text-muted-foreground">
                 {row.message ??
@@ -125,7 +141,9 @@ export function OssSyncProjects({
   const { environmentId, run, onReset, pending } = props;
   const [cloudVersion, setCloudVersion] = useState(0);
   const [cloudBusy, setCloudBusy] = useState(false);
-  const [checked, setChecked] = useState<ReadonlySet<ProjectId>>(new Set());
+  const [checked, setChecked] = useState<ReadonlySet<ProjectId>>(
+    () => new Set(bindings.map((binding) => binding.projectId)),
+  );
   const [batch, setBatch] = useState<Batch | null>(null);
   const [cloud, setCloud] = useState<OssSyncSnapshot["cloudProjects"] | null>(null);
   const fromCloud = cloud !== null;
@@ -202,7 +220,11 @@ export function OssSyncProjects({
     setBatch(null);
     setCloudVersion((version) => version + 1);
     setCloud(fetchCloud ? undefined : null);
-    if (fetchCloud) setCloud((await run({ type: "projectList" }))?.cloudProjects);
+    if (fetchCloud) {
+      setCloud((await run({ type: "projectList" }))?.cloudProjects);
+    } else {
+      setChecked(new Set(bindings.map((binding) => binding.projectId)));
+    }
   }
 
   async function unlink(binding: OssProjectBinding) {
@@ -255,8 +277,10 @@ export function OssSyncProjects({
         direction: "upload",
       };
       let error: string | undefined;
-      const previewed = await run({ type: "projectPreview", target }, (message) => {
+      let reason: string | null = null;
+      const previewed = await run({ type: "projectPreview", target }, (message, itemReason) => {
         error = message;
+        reason = itemReason ?? null;
       });
       const preview = previewed?.projectPreview;
       if (!preview) {
@@ -265,10 +289,11 @@ export function OssSyncProjects({
           return;
         }
         failed.add(option.id);
-        updateBatchRow(option.id, { status: "error", message: error });
+        updateBatchRow(option.id, { status: "error", message: error, reason });
         continue;
       }
       error = undefined;
+      reason = null;
       const result = await run(
         {
           type: "projectSync",
@@ -278,8 +303,9 @@ export function OssSyncProjects({
             previewId: preview.previewId,
           },
         },
-        (message) => {
+        (message, itemReason) => {
           error = message;
+          reason = itemReason ?? null;
         },
       );
       if (!result) {
@@ -288,7 +314,7 @@ export function OssSyncProjects({
           return;
         }
         failed.add(option.id);
-        updateBatchRow(option.id, { status: "error", message: error });
+        updateBatchRow(option.id, { status: "error", message: error, reason });
         continue;
       }
       updateBatchRow(option.id, {
@@ -304,7 +330,7 @@ export function OssSyncProjects({
   return (
     <SettingsSection
       title={gt`Sync projects`}
-      description={gt`Upload conversations, confirmed project and thread memories, and files to the cloud. Fetch them from Cloud projects on the other computer.`}
+      description={gt`Upload conversations, attachments, confirmed memories, and non-Git project files to the cloud. Fetch them from Cloud projects on the other computer.`}
     >
       <div className="space-y-4 p-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -350,7 +376,11 @@ export function OssSyncProjects({
             onBusyChange={setCloudBusy}
           />
         ) : batch ? (
-          <BatchPanel batch={batch} onDone={() => setBatch(null)} />
+          <BatchPanel
+            batch={batch}
+            onDone={() => setBatch(null)}
+            onGoCloud={() => void changeSource(true)}
+          />
         ) : (
           <>
             {localOptions.length ? (
@@ -369,6 +399,11 @@ export function OssSyncProjects({
                       {link.threads !== undefined && link.files !== undefined && (
                         <span>{gt`Threads ${{ threads: link.threads }} · Files ${{ files: link.files }}`}</span>
                       )}
+                      <span>
+                        {link.mode === "git"
+                          ? gt`Git repository: conversations, memories and attachments only`
+                          : gt`Non-Git project: also syncs eligible files`}
+                      </span>
                       {link.sourceDevice && (
                         <span className="wrap-anywhere">
                           {gt`Source device: ${{ device: link.sourceDevice }}`}
@@ -394,9 +429,9 @@ export function OssSyncProjects({
               <p className="text-sm text-muted-foreground">{gt`Add an unlinked local project first.`}</p>
             )}
             <div className="space-y-1 text-xs text-muted-foreground">
-              <p>{gt`Git repositories sync untracked files. Other projects sync all eligible files.`}</p>
-              <p>{gt`All modes skip Git-tracked files (even with local edits), links and common credential files such as .env and SSH keys.`}</p>
-              <p>{gt`OSS can see project, folder and file names. Contents are encrypted.`}</p>
+              <p>{gt`Git repositories sync conversations, memories and attachments only. Other projects also sync eligible files.`}</p>
+              <p>{gt`Non-Git project files skip links and common credential files such as .env and SSH keys.`}</p>
+              <p>{gt`OSS can see project, folder and file names. Other contents are encrypted; chat attachments are uploaded without encryption.`}</p>
             </div>
             {!permitted && (
               <p

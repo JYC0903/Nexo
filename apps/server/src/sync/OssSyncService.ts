@@ -6,6 +6,7 @@ import * as NodeOS from "node:os";
 import * as Layer from "effect/Layer";
 import * as SqlClient from "effect/sql/SqlClient";
 import { ServerSecretStore } from "../auth/ServerSecretStore.ts";
+import * as ServerConfig from "../config.ts";
 import { ProjectService } from "../project/ProjectService.ts";
 import { createOssStore } from "./OssStore.ts";
 import { makeEngine } from "./SyncEngine.ts";
@@ -22,6 +23,7 @@ export const layer = Layer.effect(
   OssSyncService,
   Effect.gen(function* () {
     const projects = yield* ProjectService;
+    const config = yield* ServerConfig.ServerConfig;
     const engine = yield* makeEngine({
       secrets: yield* ServerSecretStore,
       sql: yield* SqlClient.SqlClient,
@@ -37,6 +39,7 @@ export const layer = Layer.effect(
       threads: yield* makeSyncThreads,
       store: createOssStore,
       device: NodeOS.hostname().trim().slice(0, 128) || "unknown",
+      attachmentsDir: config.attachmentsDir,
     });
     return OssSyncService.of({ run: engine.run });
   }),

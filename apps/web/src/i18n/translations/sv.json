@@ -7,7 +7,7 @@
   "a880463be8ca5036": ["Konfliktkopior: ", ["files"]],
   "ee3c5f2d6a7afe74": "Den här datorn har ändringar som inte har laddats upp. Ladda upp dem först under ”Lokala projekt” eller kasta dem innan du hämtar.",
   "e22b1adb5a4193d1": "Molnet har nyare ändringar. Hämta dem först under ”Molnprojekt” och ladda sedan upp dina.",
-  "37e4650ad5c319b4": "Ladda upp konversationer, bekräftade projekt- och trådminnen samt filer till molnet. Hämta dem under ”Molnprojekt” på den andra datorn.",
+  "78bb9dca07ee9274": "Upload conversations, attachments, confirmed memories, and non-Git project files to the cloud. Fetch them from Cloud projects on the other computer.",
   "8d6e815eebbab1ab": ["Hämta valda projekt (", ["count"], ")"],
   "335b8acd6e81ca13": "Hämta Git-förvaret först och välj sedan dess lokala projekt. Den första hämtningen laddar bara ner. Senare hämtningar laddar ner molnändringar.",
   "20e926ce1e2dd475": "Välj motsvarande lokala projekt. Den första hämtningen laddar bara ner. Senare hämtningar laddar ner molnändringar.",
@@ -19074,9 +19074,9 @@
   "a5c1aee697204304": "Skapad",
   "a0d235e2e38f9a13": "Manuell",
   "df77f42e14e64da4": ["Last synced ", ["time"]],
-  "cb11b37b116128df": "Git repositories sync untracked files. Other projects sync all eligible files.",
-  "de1bb09594b69d87": "All modes skip Git-tracked files (even with local edits), links and common credential files such as .env and SSH keys.",
-  "762e367500ab16c5": "OSS can see project, folder and file names. Contents are encrypted.",
+  "cb3a0e75a1941744": "Git repositories sync conversations, memories and attachments only. Other projects also sync eligible files.",
+  "747f8ed2660ef1a3": "Non-Git project files skip links and common credential files such as .env and SSH keys.",
+  "81120ad96baf3b81": "OSS can see project, folder and file names. Other contents are encrypted; chat attachments are uploaded without encryption.",
   "99b47e034c76733f": "Project sync requires permission to read and write files on this machine.",
   "cf75eca753221a56": "12 timmar",
   "c9c17730fd1e34cc": "24 timmar",
@@ -23627,5 +23627,8 @@
   ],
   "a30f97d7f85ecb99": "Vald",
   "65e6c0c6a542d202": "Kontrollera lokala ändringar eller molnändringar och försök igen. Om projektet redan finns i OSS kan du länka det från Molnprojekt.",
-  "f8c9f7c9682a41db": ["Ladda upp valda projekt (", ["count"], ")"]
+  "f8c9f7c9682a41db": ["Ladda upp valda projekt (", ["count"], ")"],
+  "7c5f09ea9443de9a": "Fetch cloud changes",
+  "ac51e5f021c34832": "Git repository: conversations, memories and attachments only",
+  "2a4b7caf8cbd9bfd": "Non-Git project: also syncs eligible files"
 }

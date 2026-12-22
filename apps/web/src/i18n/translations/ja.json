@@ -14,7 +14,7 @@
   "a880463be8ca5036": ["競合コピー：", ["files"]],
   "ee3c5f2d6a7afe74": "このコンピューターにはアップロードされていない変更があります。先に「ローカルプロジェクト」からアップロードするか、変更を破棄してから取得してください。",
   "e22b1adb5a4193d1": "クラウドに新しい変更があります。先に「クラウドプロジェクト」から取得してから、アップロードしてください。",
-  "37e4650ad5c319b4": "会話、確認済みのプロジェクトとスレッドのメモリ、ファイルをクラウドにアップロードします。もう一方のコンピューターの「クラウドプロジェクト」から取得します。",
+  "78bb9dca07ee9274": "Upload conversations, attachments, confirmed memories, and non-Git project files to the cloud. Fetch them from Cloud projects on the other computer.",
   "8d6e815eebbab1ab": ["選択したプロジェクトを取得（", ["count"], "）"],
   "335b8acd6e81ca13": "先に Git リポジトリをプルしてから、対応するローカルプロジェクトを選択してください。最初の取得はダウンロードのみで、以降の取得はクラウドの変更をダウンロードします。",
   "20e926ce1e2dd475": "対応するローカルプロジェクトを選択してください。最初の取得はダウンロードのみで、以降の取得はクラウドの変更をダウンロードします。",
@@ -18301,9 +18301,9 @@
   "a5c1aee697204304": "作成日時",
   "a0d235e2e38f9a13": "手動",
   "df77f42e14e64da4": ["Last synced ", ["time"]],
-  "cb11b37b116128df": "Git repositories sync untracked files. Other projects sync all eligible files.",
-  "de1bb09594b69d87": "All modes skip Git-tracked files (even with local edits), links and common credential files such as .env and SSH keys.",
-  "762e367500ab16c5": "OSS can see project, folder and file names. Contents are encrypted.",
+  "cb3a0e75a1941744": "Git repositories sync conversations, memories and attachments only. Other projects also sync eligible files.",
+  "747f8ed2660ef1a3": "Non-Git project files skip links and common credential files such as .env and SSH keys.",
+  "81120ad96baf3b81": "OSS can see project, folder and file names. Other contents are encrypted; chat attachments are uploaded without encryption.",
   "99b47e034c76733f": "Project sync requires permission to read and write files on this machine.",
   "cf75eca753221a56": "12 時間制",
   "c9c17730fd1e34cc": "24 時間制",
@@ -22726,5 +22726,8 @@
   ],
   "a30f97d7f85ecb99": "選択済み",
   "65e6c0c6a542d202": "ローカルまたはクラウドの変更を確認してから、もう一度お試しください。このプロジェクトがすでに OSS にある場合は、「クラウドプロジェクト」からリンクしてください。",
-  "f8c9f7c9682a41db": ["選択したプロジェクトをアップロード（", ["count"], "）"]
+  "f8c9f7c9682a41db": ["選択したプロジェクトをアップロード（", ["count"], "）"],
+  "7c5f09ea9443de9a": "Fetch cloud changes",
+  "ac51e5f021c34832": "Git repository: conversations, memories and attachments only",
+  "2a4b7caf8cbd9bfd": "Non-Git project: also syncs eligible files"
 }
