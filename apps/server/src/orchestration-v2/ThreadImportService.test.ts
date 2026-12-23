@@ -1,8 +1,10 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { assert, it } from "@effect/vitest";
+import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import {
   type CommandId,
   EnvironmentId,
+  EventId,
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
@@ -10,12 +12,14 @@ import {
   threadMoveMessageId,
 } from "@t3tools/contracts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Ref from "effect/Ref";
 
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import { CodexProviderCapabilities } from "./Adapters/CodexAdapter.ts";
+import * as EventSink from "./EventSink.ts";
 import { OrchestratorDispatchError } from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
@@ -106,7 +110,11 @@ const layerFor = (dispatched: Ref.Ref<ReadonlyArray<CommandId>>, rejectContinuat
   return Layer.mergeAll(
     baseRuntime,
     ThreadImportService.layer.pipe(
-      Layer.provide(Layer.mergeAll(baseRuntime, decoratedThreads, NodeCrypto.layer)),
+      Layer.provide(
+        Layer.mergeAll(baseRuntime, decoratedThreads, IdAllocator.layer).pipe(
+          Layer.provideMerge(NodeCrypto.layer),
+        ),
+      ),
     ),
   );
 };
@@ -184,5 +192,49 @@ it.effect("a continuation failure still confirms the imported thread", () =>
       const retried = yield* imports.importThread(request);
       assert.deepEqual(retried, { ...first, created: false });
     }).pipe(Effect.provide(layerFor(dispatched, true)));
+  }),
+);
+
+it.effect("a re-import restores a deleted import thread", () =>
+  Effect.gen(function* () {
+    const dispatched = yield* Ref.make<ReadonlyArray<CommandId>>([]);
+    yield* Effect.gen(function* () {
+      const imports = yield* ThreadImportService.ThreadImportService;
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const sink = yield* EventSink.EventSinkV2;
+      const first = yield* imports.importThread({ ...request, continuationPrompt: undefined });
+      assert.isTrue(first.created);
+      const { thread } = yield* projections.getThreadRecords(first.threadId, []);
+      const now = yield* DateTime.now;
+      yield* sink.write({
+        events: [
+          {
+            id: EventId.make(`${first.threadId}:deleted`),
+            type: "thread.deleted",
+            threadId: first.threadId,
+            providerInstanceId: thread.providerInstanceId,
+            occurredAt: now,
+            payload: { ...thread, deletedAt: now, updatedAt: now },
+          },
+        ],
+      });
+      const continued = [
+        ...history,
+        { role: "user" as const, text: "Back again.", createdAt: "2026-10-06T10:02:00.000Z" },
+      ];
+      const restored = yield* imports.importThread({
+        ...request,
+        continuationPrompt: undefined,
+        messages: continued,
+      });
+      assert.isTrue(restored.created);
+      assert.equal(restored.threadId, first.threadId);
+      const projection = yield* projections.getThreadRecords(first.threadId, ["messages"]);
+      assert.isNull(projection.thread.deletedAt);
+      assert.deepEqual(
+        projection.messages.map((message) => [message.role, message.text]),
+        continued.map((message) => [message.role, message.text]),
+      );
+    }).pipe(Effect.provide(layerFor(dispatched)));
   }),
 );

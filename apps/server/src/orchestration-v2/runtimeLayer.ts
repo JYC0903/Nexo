@@ -298,7 +298,15 @@ const layerThreadLaunchProvided = ThreadLaunchService.layer.pipe(
   ),
 );
 const layerThreadImportProvided = ThreadImportService.layer.pipe(
-  Layer.provide(Layer.merge(layerEventSink, layerThreadManagementProvided)),
+  Layer.provide(
+    Layer.mergeAll(
+      layerEventSink,
+      layerThreadManagementProvided,
+      IdAllocator.layer,
+      layerProjectionMaintenanceProvided,
+      ThreadCommandExecutor.layer,
+    ),
+  ),
 );
 const layerWorkflowsProvided = WorkflowRuntime.layer.pipe(
   Layer.provide(

@@ -3,6 +3,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { assert, it } from "@effect/vitest";
+import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import {
   ChatAttachmentId,
   EventId,
@@ -79,7 +80,11 @@ const layer = Layer.mergeAll(
   NodeCrypto.layer,
   ProviderRegistry.layerEmpty,
   ServerSettings.layerTest({ defaultModelSelection: modelSelection }),
-  ThreadImportService.layer.pipe(Layer.provide(Layer.merge(runtime, NodeCrypto.layer))),
+  ThreadImportService.layer.pipe(
+    Layer.provide(
+      Layer.merge(runtime, IdAllocator.layer).pipe(Layer.provideMerge(NodeCrypto.layer)),
+    ),
+  ),
 );
 
 const setup = Effect.gen(function* () {

@@ -18,6 +18,7 @@ import {
   ThreadId,
 } from "@t3tools/contracts";
 import { expect, it } from "@effect/vitest";
+import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as Deferred from "effect/Deferred";
 import * as Fiber from "effect/Fiber";
 import * as Context from "effect/Context";
@@ -43,7 +44,9 @@ import * as EventSink from "../../orchestration-v2/EventSink.ts";
 import * as EventStore from "../../orchestration-v2/EventStore.ts";
 import * as Orchestrator from "../../orchestration-v2/Orchestrator.ts";
 import * as ProjectStore from "../../orchestration-v2/ProjectStore.ts";
+import * as ProjectionMaintenance from "../../orchestration-v2/ProjectionMaintenance.ts";
 import * as ProjectionStore from "../../orchestration-v2/ProjectionStore.ts";
+import * as ThreadCommandExecutor from "../../orchestration-v2/ThreadCommandExecutor.ts";
 import * as ProviderAdapterRegistry from "../../orchestration-v2/ProviderAdapterRegistry.ts";
 import * as ThreadImportService from "../../orchestration-v2/ThreadImportService.ts";
 import * as ThreadManagement from "../../orchestration-v2/ThreadManagementService.ts";
@@ -184,8 +187,13 @@ const layerOrchestration = (
   workspace: string,
   captured: Ref.Ref<ReadonlyArray<CapturedTurn>>,
   holdTurn?: Effect.Effect<void>,
+  databaseLayer?: Parameters<typeof ProviderReplayHarness.layerWithRegistry>[2] extends infer O
+    ? O extends { readonly databaseLayer?: infer D }
+      ? D
+      : never
+    : never,
 ) => {
-  const layerDatabase = SqlitePersistence.layerMemory;
+  const layerDatabase = databaseLayer ?? SqlitePersistence.layerMemory;
   const layerStores = Layer.mergeAll(
     layerDatabase,
     EventStore.layer.pipe(Layer.provideMerge(layerDatabase)),
@@ -226,9 +234,13 @@ const serveBox = (
   descriptor = box,
 ) =>
   Effect.gen(function* () {
+    const layerDatabase = SqlitePersistence.layerMemory;
     const core = yield* Layer.mergeAll(
       ThreadImportService.layer.pipe(
-        Layer.provideMerge(layerOrchestration("box", boxRepo, captured)),
+        Layer.provideMerge(layerOrchestration("box", boxRepo, captured, undefined, layerDatabase)),
+        Layer.provideMerge(IdAllocator.layer),
+        Layer.provideMerge(ThreadCommandExecutor.layer),
+        Layer.provideMerge(ProjectionMaintenance.layer.pipe(Layer.provide(layerDatabase))),
       ),
       VcsProcess.layer,
     ).pipe(

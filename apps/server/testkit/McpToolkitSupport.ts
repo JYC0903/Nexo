@@ -30,9 +30,11 @@ import * as CommandReceiptStore from "../src/orchestration-v2/CommandReceiptStor
 import * as EventSink from "../src/orchestration-v2/EventSink.ts";
 import * as EventStore from "../src/orchestration-v2/EventStore.ts";
 import * as LegacyV1ThreadImporter from "../src/orchestration-v2/legacy/LegacyV1ThreadImporter.ts";
+import * as ProjectionMaintenance from "../src/orchestration-v2/ProjectionMaintenance.ts";
 import * as ProjectionStore from "../src/orchestration-v2/ProjectionStore.ts";
 import * as ProjectStore from "../src/orchestration-v2/ProjectStore.ts";
 import * as ProviderAdapterRegistry from "../src/orchestration-v2/ProviderAdapterRegistry.ts";
+import * as ThreadCommandExecutor from "../src/orchestration-v2/ThreadCommandExecutor.ts";
 import * as ThreadImportService from "../src/orchestration-v2/ThreadImportService.ts";
 import * as ThreadLaunch from "../src/orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagementService from "../src/orchestration-v2/ThreadManagementService.ts";
@@ -90,6 +92,12 @@ const layerTerminalManager = Layer.effect(
   ),
 );
 
+const layerThreadImport = ThreadImportService.layer.pipe(
+  Layer.provideMerge(IdAllocator.layer),
+  Layer.provideMerge(ThreadCommandExecutor.layer),
+  Layer.provideMerge(ProjectionMaintenance.layer),
+);
+
 const layerFoundation = Layer.mergeAll(
   ManagedPolicy.layerTest(),
   FeatureFlags.layer,
@@ -109,7 +117,7 @@ const layerFoundation = Layer.mergeAll(
   ProviderAdapterRegistry.layerFromAdapters([]),
   PendingUploadOwners.layer,
   ThreadSearch.layer,
-  ThreadImportService.layer,
+  layerThreadImport,
   SecretResolver.layer,
   Scheduler.layer,
 );

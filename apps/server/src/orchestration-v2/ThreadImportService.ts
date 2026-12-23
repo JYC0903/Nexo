@@ -13,6 +13,7 @@ import {
   type RuntimeMode,
   ThreadId,
 } from "@t3tools/contracts";
+import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
@@ -25,6 +26,8 @@ import * as Schema from "effect/Schema";
 import { DispatchModeLimit } from "./DispatchModeLimit.ts";
 import * as EventSink from "./EventSink.ts";
 import * as ImportedHistory from "./importedHistory.ts";
+import * as ProjectionMaintenance from "./ProjectionMaintenance.ts";
+import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
 import * as ThreadManagement from "./ThreadManagementService.ts";
 
 const IMPORT_EVENT_PREFIX = "thread-import:v1";
@@ -58,6 +61,8 @@ export class ThreadImportOtherLinkError extends Schema.TaggedError<ThreadImportO
     return "This handoff was already imported over another link.";
   }
 }
+
+const isImportWriteError = Schema.is(ThreadImportWriteError);
 
 export type ThreadImportError =
   | ThreadImportWriteError
@@ -95,6 +100,9 @@ const make = Effect.gen(function* () {
   const sink = yield* EventSink.EventSinkV2;
   const threads = yield* ThreadManagement.ThreadManagementService;
   const crypto = yield* Digest.Digest;
+  const idAllocator = yield* IdAllocator.IdAllocatorV2;
+  const maintenance = yield* ProjectionMaintenance.ProjectionMaintenanceV2;
+  const threadCommands = yield* ThreadCommandExecutor.ThreadCommandExecutor;
   const imports = yield* KeyedLock.make<ThreadId>();
 
   /** The thread an import of `source` creates here, the same on every retry. */
@@ -136,6 +144,12 @@ const make = Effect.gen(function* () {
           .pipe(Effect.orElseSucceed(() => null));
         let landed = existing;
         if (existing === null) {
+          // getThreadShell hides deleted threads. A deleted import leaves a tombstone that keeps
+          // the first thread.created event id, so restoring it must purge and write fresh ids.
+          const deleted = yield* threads.getThreadRecords(threadId, []).pipe(
+            Effect.map((records) => (records.thread.deletedAt === null ? null : records.thread)),
+            Effect.orElseSucceed(() => null),
+          );
           const workspace = input.workspace === undefined ? undefined : yield* input.workspace;
           const now = yield* DateTime.now;
           const thread: OrchestrationV2AppThread = {
@@ -176,21 +190,55 @@ const make = Effect.gen(function* () {
             lastVisitedAt: null,
             deletedAt: null,
           };
-          landed = yield* sink
-            .write({
-              events: [
-                {
-                  id: EventId.make(`${IMPORT_EVENT_PREFIX}:thread:${threadId}:created`),
-                  type: "thread.created",
-                  threadId,
-                  providerInstanceId: input.modelSelection.instanceId,
-                  occurredAt: now,
-                  payload: thread,
-                },
-                ...historyEvents(threadId, input.messages),
-              ],
-            })
-            .pipe(
+          const events: ReadonlyArray<OrchestrationV2DomainEvent> = [
+            {
+              id: EventId.make(`${IMPORT_EVENT_PREFIX}:thread:${threadId}:created`),
+              type: "thread.created",
+              threadId,
+              providerInstanceId: input.modelSelection.instanceId,
+              occurredAt: now,
+              payload: thread,
+            },
+            ...historyEvents(threadId, input.messages),
+          ];
+          if (deleted !== null) {
+            landed = yield* threadCommands
+              .withLock(
+                threadId,
+                Effect.gen(function* () {
+                  yield* maintenance.purgeDeletedThread(threadId);
+                  const kept = yield* threads.getThreadRecords(threadId, []);
+                  // A live fork or pending teardown still needs the tombstone; leave it alone.
+                  if (
+                    kept.thread.deletedAt === null ||
+                    kept.thread.title !== ProjectionMaintenance.DELETED_THREAD_TITLE
+                  ) {
+                    return yield* new ThreadImportWriteError({
+                      threadId,
+                      cause: "The deleted thread could not be restored.",
+                    });
+                  }
+                  return yield* sink.write({
+                    events: yield* Effect.forEach(events, (event) =>
+                      Effect.map(idAllocator.allocate.event({ threadId }), (id) => ({
+                        ...event,
+                        id,
+                      })),
+                    ),
+                  });
+                }),
+              )
+              .pipe(
+                Effect.as(null),
+                Effect.tapError(() => workspace?.undo ?? Effect.void),
+                Effect.mapError((cause) =>
+                  isImportWriteError(cause)
+                    ? cause
+                    : new ThreadImportWriteError({ threadId, cause }),
+                ),
+              );
+          } else {
+            landed = yield* sink.write({ events }).pipe(
               Effect.as(null),
               // A concurrent retry may have written the same events first.
               Effect.catchCause((cause) =>
@@ -216,6 +264,7 @@ const make = Effect.gen(function* () {
               ),
               Effect.mapError((cause) => new ThreadImportWriteError({ threadId, cause })),
             );
+          }
         }
         // A retry, or the loser of a race, continues the thread only as the import that made it.
         if (landed !== null) {
