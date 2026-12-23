@@ -16,7 +16,14 @@ import type { ProjectOperationError } from "../project/ProjectService.ts";
 import { fail, failure, io } from "./SyncIO.ts";
 import { syncProject, type ProjectDeps } from "./ProjectSync.ts";
 import { projectArchive } from "./ProjectArchive.ts";
-import { clearState, loadState, saveState, type ProjectLink, type SyncState } from "./SyncStore.ts";
+import {
+  clearState,
+  loadState,
+  readProjectRoots,
+  saveState,
+  type ProjectLink,
+  type SyncState,
+} from "./SyncStore.ts";
 
 function withProject(state: SyncState, link: ProjectLink): SyncState {
   const existing = state.projects.find((p) => p.projectId === link.projectId);
@@ -142,6 +149,13 @@ export const makeEngine = Effect.fn("OssSync.make")(function* (
     );
   });
   const execute = Effect.fn("OssSync.execute")(function* (input: OssSyncInput) {
+    if (input.type === "projectRoots") {
+      return {
+        config: null,
+        result: "ok" as const,
+        projectRoots: yield* readProjectRoots(deps.sql),
+      };
+    }
     if (input.type === "projectProgress" || input.type === "status") {
       if (!active) return snapshot(yield* load());
       return input.type === "projectProgress"
@@ -210,7 +224,9 @@ export const makeEngine = Effect.fn("OssSync.make")(function* (
   });
   const run = (input: OssSyncInput): Effect.Effect<OssSyncSnapshot, OssSyncError> => {
     const action = execute(input).pipe(Effect.mapError(failure));
-    return input.type === "projectProgress" || input.type === "status"
+    return input.type === "projectRoots" ||
+      input.type === "projectProgress" ||
+      input.type === "status"
       ? action
       : lock.withPermits(1)(action);
   };

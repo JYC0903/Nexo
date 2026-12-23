@@ -72,6 +72,7 @@ export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind
           >
             <ChatMarkdown
               text={messageText}
+              syncedRoots={ctx.syncedRoots}
               renderInsights
               previewMarkdownFences
               cwd={ctx.markdownCwd}

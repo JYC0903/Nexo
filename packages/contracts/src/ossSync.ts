@@ -47,6 +47,7 @@ export const OssProjectProgress = Schema.Struct({
 });
 export type OssProjectProgress = typeof OssProjectProgress.Type;
 export const OssSyncInput = Schema.Union([
+  Schema.Struct({ type: Schema.Literal("projectRoots") }),
   Schema.Struct({ type: Schema.Literal("projectList") }),
   Schema.Struct({ type: Schema.Literal("projectProgress") }),
   Schema.Struct({ type: Schema.Literal("projectUnlink"), projectId: ProjectId }),
@@ -59,6 +60,15 @@ export const OssSyncInput = Schema.Union([
 ]);
 export type OssSyncInput = typeof OssSyncInput.Type;
 export const OssSyncSnapshot = Schema.Struct({
+  projectRoots: Schema.optionalKey(
+    Schema.Array(
+      Schema.Struct({
+        projectId: ProjectId,
+        root: Schema.String,
+        sourceRoots: Schema.Array(Schema.String),
+      }),
+    ),
+  ),
   progress: Schema.optionalKey(OssProjectProgress),
   projectBindings: Schema.optionalKey(Schema.Array(OssProjectBinding)),
   cloudProjects: Schema.optionalKey(

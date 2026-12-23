@@ -491,5 +491,21 @@ it.effect(
       const synced = yield* Effect.forEach(ids, threads.read);
       assert.deepEqual(synced.map((t) => t.messages.length).sort(), [2, 3]);
       assert.equal(objects.size, 4);
+
+      // Re-uploading a pre-sourceRoot manifest upgrades just the manifest, even without new turns.
+      const upload = { ...target, direction: "upload" as const };
+      const upgrade = yield* syncProject(deps, linked, upload, true);
+      const upgraded = yield* syncProject(
+        deps,
+        linked,
+        { ...upload, previewId: upgrade.projectPreview.previewId },
+        false,
+      );
+      assert.equal(upgraded.result, "uploaded");
+      assert.equal(
+        (yield* Effect.promise(() => archive.load(cloudId))).data.sourceRoot,
+        workspaceRoot,
+      );
+      assert.equal(objects.size, 5);
     }).pipe(Effect.provide(Layer.merge(layer, NodeFileSystem.layer))),
 );

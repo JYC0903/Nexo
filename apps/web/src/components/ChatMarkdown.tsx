@@ -145,6 +145,7 @@ import {
   resolveInlineCodeFileLinkMeta,
   resolveMarkdownFileLinkMeta,
   rewriteMarkdownFileUriHref,
+  syncedFilePath,
   type MarkdownFileLinkMeta,
 } from "../markdown-links";
 import {
@@ -260,6 +261,7 @@ import { reportMarkdownActionFailure } from "./chat/markdownActionFailure";
 const isAssetNotFoundError = Schema.is(AssetWorkspaceAssetNotFoundError);
 
 interface ChatMarkdownProps {
+  syncedRoots?: readonly string[] | undefined;
   renderInsights?: boolean;
   previewMarkdownFences?: boolean;
   /** Compact markdown transforms remove blocks before rendering inside a label. */
@@ -594,16 +596,29 @@ function resolveFileLinkSources(
   imageBaseDir: string | undefined,
   homeDirectory: string | undefined,
   windowsDrivePaths: boolean | undefined,
+  syncedRoots: readonly string[] | undefined,
 ) {
   const [hrefs, spans] = JSON.parse(key) as [string[], string[]];
   const markdownFileLinkMetaByHref = new Map<string, MarkdownFileLinkMeta>();
   for (const href of hrefs) {
-    const meta = resolveMarkdownFileLinkMeta(href, cwd, imageBaseDir ?? cwd, homeDirectory);
+    const meta = resolveMarkdownFileLinkMeta(
+      href,
+      cwd,
+      imageBaseDir ?? cwd,
+      homeDirectory,
+      syncedRoots,
+    );
     if (meta) markdownFileLinkMetaByHref.set(href, meta);
   }
   const inlineCodeFileLinkMetaByText = new Map<string, MarkdownFileLinkMeta>();
   for (const span of spans) {
-    const meta = resolveInlineCodeFileLinkMeta(span, cwd, imageBaseDir ?? cwd, homeDirectory);
+    const meta = resolveInlineCodeFileLinkMeta(
+      span,
+      cwd,
+      imageBaseDir ?? cwd,
+      homeDirectory,
+      syncedRoots,
+    );
     if (meta) inlineCodeFileLinkMetaByText.set(span, meta);
   }
   const fileLinkParentSuffixByPath = buildFileLinkParentSuffixByPath([
@@ -619,6 +634,7 @@ function resolveFileLinkSources(
 function useChatMarkdownState(
   {
     text,
+    syncedRoots,
     inline = false,
     cwd,
     agentDirectories,
@@ -868,7 +884,14 @@ function useChatMarkdownState(
   // oxlint-disable-next-line typescript/no-unnecessary-template-expression -- the template literal is what lets the React Compiler treat the key as a primitive string, as the comment above says
   const fileLinksKey = `${fileLinkSourcesKey(text, cwd, imageBaseDir, homeDirectory, streamingBlocks ?? (isStreaming ? (splitMarkdownBlocks(text) ?? [text]) : null))}`;
   const { markdownFileLinkMetaByHref, inlineCodeFileLinkMetaByText, fileLinkParentSuffixByPath } =
-    resolveFileLinkSources(fileLinksKey, cwd, imageBaseDir, homeDirectory, windowsDrivePaths);
+    resolveFileLinkSources(
+      fileLinksKey,
+      cwd,
+      imageBaseDir,
+      homeDirectory,
+      windowsDrivePaths,
+      syncedRoots,
+    );
   const resolveThreadPullRequest = (
     href: string,
   ): (ThreadPullRequestKey & { readonly url: string }) | null => {
@@ -1211,6 +1234,7 @@ function useChatMarkdownState(
   };
 
   const componentState = {
+    syncedRoots,
     agentDirectories,
     canOperateHost,
     canOperatePreview,
@@ -1310,13 +1334,14 @@ function MarkdownCode({
     imageBaseDir,
     inlineCodeFileLinkMetaByText,
     fileLinkChip,
+    syncedRoots,
     windowsDrivePaths,
   } = use(ChatMarkdownRendererContext);
   if (node?.properties?.dataInlineCode != null) {
     const codeText = nodeToPlainText(children);
     const fileLinkMeta =
       inlineCodeFileLinkMetaByText.get(codeText.trim()) ??
-      resolveInlineCodeFileLinkMeta(codeText, cwd, imageBaseDir ?? cwd, homeDirectory);
+      resolveInlineCodeFileLinkMeta(codeText, cwd, imageBaseDir ?? cwd, homeDirectory, syncedRoots);
     // Code is linked by its shape alone. On a host that cannot open drive paths, `C:\x` names a
     // file on another machine, so it stays code instead of a chip that opens nothing.
     if (
@@ -1468,6 +1493,7 @@ const CHAT_MARKDOWN_COMPONENTS = {
       homeDirectory,
       imageBaseDir,
       markdownFileLinkMetaByHref,
+      syncedRoots,
       threadRef,
       openMarkdownMedia,
       openChangeRequestLink,
@@ -1537,14 +1563,23 @@ const CHAT_MARKDOWN_COMPONENTS = {
         </Link>
       );
     }
-    // Prose is linked by its shape alone. On a host that cannot open drive paths, `C:\x` names a
-    // file on another machine, so it stays text instead of a chip that opens nothing.
-    if (windowsDrivePaths === false && "data-bare-drive-path" in props) return children;
     const normalizedHref = href ? normalizeMarkdownLinkHrefKey(href) : "";
     const fileLinkMeta = normalizedHref
       ? (markdownFileLinkMetaByHref.get(normalizedHref) ??
-        resolveMarkdownFileLinkMeta(normalizedHref, cwd, imageBaseDir ?? cwd, homeDirectory))
+        resolveMarkdownFileLinkMeta(
+          normalizedHref,
+          cwd,
+          imageBaseDir ?? cwd,
+          homeDirectory,
+          syncedRoots,
+        ))
       : null;
+    if (
+      windowsDrivePaths === false &&
+      "data-bare-drive-path" in props &&
+      (!fileLinkMeta || isWindowsDrivePath(fileLinkMeta.filePath))
+    )
+      return children;
     if (!fileLinkMeta) {
       const faviconHost = resolveExternalWebLinkHost(href);
       const hasText = hastHasText(node);
@@ -1861,6 +1896,7 @@ const CHAT_MARKDOWN_COMPONENTS = {
     const {
       expandMedia,
       cwd,
+      syncedRoots,
       environmentId,
       sourceControlMedia,
       sourceControlMediaRepository,
@@ -1893,7 +1929,11 @@ const CHAT_MARKDOWN_COMPONENTS = {
     const copyMarkdown = markdownImageCopy(altText, srcString, authoredTitle);
     const { className, style: _style, width, height, ...imageProps } = props;
     const authoredSizeStyle = authoredImageSizeStyle(width, height);
-    const imageSource = classifyMarkdownImageSource(classifiedSrc, imageBaseDir ?? cwd);
+    const source = classifyMarkdownImageSource(classifiedSrc, imageBaseDir ?? cwd);
+    const imageSource =
+      source._tag === "WorkspaceFile" && !source.relative && syncedRoots?.length
+        ? { ...source, path: syncedFilePath(source.path, cwd, syncedRoots) }
+        : source;
     const mediaKind = mediaKindFromPath(classifiedSrc);
     if (mediaKind === "audio") {
       const filePath = imageSource._tag === "WorkspaceFile" ? imageSource.path : null;
@@ -1932,6 +1972,7 @@ const CHAT_MARKDOWN_COMPONENTS = {
         cwd,
         imageBaseDir ?? cwd,
         homeDirectory,
+        syncedRoots,
       );
       // A file chip is a link, and a link inside a link is invalid HTML.
       if (fileLinkMeta && insideLink) {

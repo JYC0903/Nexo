@@ -16,6 +16,8 @@ import {
   type ThreadHistoryAutoLoadViewport,
   type ThreadHistoryGapSeam,
 } from "@t3tools/client-runtime/state/threads";
+import { useQuietThreadShell } from "../../state/entities";
+import { useSyncedProjectRoots } from "../../state/ossSync";
 import { threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
 import type { ToolCallDiffTarget } from "../../diffPanelStore";
@@ -564,6 +566,11 @@ const ConversationTimeline = memo(function ConversationTimeline({
     setExpandedAttemptIds(paintedExpandedAttemptIds);
   }
   const citationThreadRef = parseScopedThreadKey(routeThreadKey);
+  const syncedRoots = useSyncedProjectRoots(
+    activeThreadEnvironmentId,
+    useQuietThreadShell(citationThreadRef)?.projectId,
+    markdownCwd,
+  );
   const openPullRequest = useOpenPrLink(citationThreadRef ?? undefined);
   const [minimapStripMap] = useState(() => new Map<string, HTMLSpanElement>());
   const normalizedFindQuery = findQuery.trim();
@@ -1497,6 +1504,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     timestampFormat,
     routeThreadKey,
     threadRef: citationThreadRef,
+    syncedRoots,
     markdownCwd,
     resolvedTheme,
     workspaceRoot,

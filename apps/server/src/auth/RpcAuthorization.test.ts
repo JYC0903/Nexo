@@ -1005,6 +1005,9 @@ it.effect("authorizes OSS settings, conversation access and local file writes in
     ).toMatchObject({
       requiredPermission: AuthFilesystemReadScope,
     });
+    expect(yield* Effect.flip(chat[method]({ type: "projectRoots" }))).toMatchObject({
+      requiredPermission: AuthFilesystemReadScope,
+    });
     const reader = yield* clientWith(...basic, AuthFilesystemReadScope);
     expect(
       yield* Effect.flip(reader[method]({ type: "projectSync", target: project })),

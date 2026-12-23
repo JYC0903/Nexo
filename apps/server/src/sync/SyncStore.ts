@@ -20,6 +20,7 @@ const credentialsSlot = "nexo-oss-sync-credentials";
 export const projectLink = Schema.Struct({
   ...OssProjectBinding.fields,
   root: Schema.String,
+  sourceRoots: Schema.optionalKey(Schema.Array(Schema.String)),
   revision: Schema.String,
   links: Schema.Record(Schema.String, Schema.String),
   conversations: Schema.Record(
@@ -89,6 +90,21 @@ const mapError = <A, E>(effect: Effect.Effect<A, E>) =>
   effect.pipe(Effect.mapError((error) => (isSyncError(error) ? error : storage())));
 
 type Secrets = Pick<ServerSecretStore["Service"], "get" | "set" | "remove">;
+
+// Reading chat links must not load storage credentials or migrate legacy settings.
+export const readProjectRoots = Effect.fn("SyncStore.readProjectRoots")(function* (
+  sql: SqlClient.SqlClient,
+) {
+  const [row] = yield* mapError(sql<{ readonly projects_json: string }>`
+    SELECT projects_json FROM nexo_sync_state WHERE id = 1 AND version = ${STATE_VERSION}
+  `);
+  if (!row) return [];
+  const projects = decodeProjects(row.projects_json);
+  if (Option.isNone(projects)) return yield* storage();
+  return projects.value.flatMap(({ projectId, root, sourceRoots }) =>
+    sourceRoots?.length ? [{ projectId, root, sourceRoots }] : [],
+  );
+});
 
 export const loadState = Effect.fn("SyncStore.load")(function* (
   sql: SqlClient.SqlClient,

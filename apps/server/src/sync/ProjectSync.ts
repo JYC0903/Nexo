@@ -152,6 +152,7 @@ const scanProject = Effect.fn("OssSync.scan")(function* (
   const sensitive = (value: string) => credentials.some((key) => value.includes(key));
   if (
     sensitive(title) ||
+    (direction === "upload" && sensitive(root)) ||
     files.entries.some((f) => sensitive(f.path)) ||
     files.emptyDirectories.some(sensitive)
   )
@@ -630,6 +631,14 @@ const applyProject = Effect.fn("OssSync.apply")(function* (
   };
 });
 
+// History pages retain their original Markdown when another machine appends a turn.
+function sourceRoots(data: ProjectData | undefined, localRoot: string) {
+  const roots = new Set(data?.previousRoots);
+  if (data?.sourceRoot) roots.add(data.sourceRoot);
+  roots.delete(localRoot);
+  return [...roots].sort((a, b) => b.length - a.length);
+}
+
 const publishProject = Effect.fn("OssSync.publish")(function* (
   deps: ProjectDeps,
   scan: Scanned,
@@ -658,7 +667,10 @@ const publishProject = Effect.fn("OssSync.publish")(function* (
     archive.hash(bytes) === remote?.memory
       ? remote!.memory
       : yield* io(() => scan.transfer.writeNotes(bytes));
+  const previousRoots = sourceRoots(remote, scan.root);
   const data: ProjectData = {
+    sourceRoot: scan.root,
+    ...(previousRoots.length ? { previousRoots } : {}),
     id: scan.id,
     title: scan.title,
     mode: files.mode,
@@ -670,8 +682,17 @@ const publishProject = Effect.fn("OssSync.publish")(function* (
     updatedAt: applied.timestamp,
   };
   if (
-    remote &&
-    Equal.equals({ ...remote, updatedAt: applied.timestamp, device: data.device }, data)
+    (remote?.sourceRoot === scan.root || remote?.previousRoots?.includes(scan.root)) &&
+    Equal.equals(
+      {
+        ...remote,
+        updatedAt: applied.timestamp,
+        device: data.device,
+        sourceRoot: scan.root,
+        previousRoots,
+      },
+      { ...data, previousRoots },
+    )
   )
     return { revision: head!.revision, result: "unchanged" as const };
   const published = yield* io(() => archive.publish(data, head?.revision));
@@ -704,6 +725,7 @@ const saveLink = Effect.fn("OssSync.saveLink")(function* (
   return {
     projectId: scan.projectId,
     root: scan.root,
+    sourceRoots: sourceRoots(scan.remote, scan.root),
     title: scan.title,
     cloudId: scan.id,
     mode: scan.files.mode,

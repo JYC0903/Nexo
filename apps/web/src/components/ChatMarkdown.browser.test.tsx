@@ -784,6 +784,28 @@ describe("ChatMarkdown workspace file opens", () => {
     threadId: ThreadId.make("thread"),
   };
 
+  it("opens a synced Mac file in the Windows project after binding, keeping its line", async () => {
+    setup();
+    using openFile = vi.spyOn(useRightPanelStore.getState(), "openFile");
+    const cwd = String.raw`D:\Work\本地`;
+    const source = "/Users/me/项目";
+    const text = "[报告](file:///Users/me/%E9%A1%B9%E7%9B%AE/docs/Q%201.md#L7)";
+    const reply = (roots?: readonly string[]) => (
+      <ChatMarkdown cwd={cwd} text={text} threadRef={threadRef} syncedRoots={roots} />
+    );
+    await using screen = await render(reply());
+    const link = () => screen.container.querySelector("a")!;
+    expect(link().getAttribute("href")).toContain(source);
+    await screen.rerender(reply([source]));
+    expect(link().getAttribute("href")).toBe(String.raw`D:\Work\本地\docs\Q 1.md:7`);
+    await act(async () => link().click());
+    await vi.waitFor(() =>
+      expect(openFile).toHaveBeenCalledExactlyOnceWith(threadRef, "docs/Q 1.md", 7),
+    );
+    await screen.rerender(reply());
+    expect(link().getAttribute("href")).toContain(source);
+  });
+
   it("opens a path from markdown rendered in another checkout under that checkout", async () => {
     setup();
     const scratchThread = { ...threadRef, threadId: ThreadId.make("scratch-thread") };
@@ -1489,6 +1511,22 @@ describe("ChatMarkdown Windows file links", () => {
 describe("ChatMarkdown inline code paths of another OS", () => {
   const windowsPath = String.raw`C:\Users\alice\Downloads\report.pdf`;
   const posixPath = "/home/alice/notes/plan.md";
+
+  it("maps synced drive paths in code and prose while leaving other drives alone", async () => {
+    setup();
+    await using screen = await renderText(
+      `See \`${windowsPath}\` and ${windowsPath} and D:\\other\\notes.md.`,
+      {
+        cwd: "/Users/me/local",
+        environmentId: EnvironmentId.make("host-linux"),
+        syncedRoots: ["c:/users/ALICE/Downloads"],
+      },
+    );
+    expect([...screen.container.querySelectorAll("a")].map((a) => a.getAttribute("href"))).toEqual([
+      "/Users/me/local/report.pdf",
+      "/Users/me/local/report.pdf",
+    ]);
+  });
 
   it.each([
     // A Linux host cannot reach `C:\…`; the reply names a file on another machine.

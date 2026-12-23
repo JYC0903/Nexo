@@ -2,6 +2,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   isLocalEditorFileHref,
+  syncedFilePath,
   resolveInlineCodeFileLinkMeta,
   resolveMarkdownFileLinkMeta,
 } from "./markdown-links";
@@ -104,4 +105,22 @@ describe("chat file chip paths", () => {
       relativePath: "src/discord/events/user.ts:261:7",
     });
   });
+});
+
+it("only maps descendants of a synced root and never remaps the current project", () => {
+  const roots = ["/Users/me/app", "/", "C:/", "/Users/me"];
+  const local = "D:/work";
+  for (const path of [
+    "/Users/me/app/../secret.txt",
+    "/Users/me/app/..\\secret.txt",
+    "/other/file.md",
+    "C:/other.md",
+    "//server/share/x.md",
+    "D:/work/doc.md",
+  ]) {
+    expect(syncedFilePath(path, local, roots)).toBe(path);
+  }
+  expect(syncedFilePath("/Users/me/app-old/file.md", local, [roots[0]!])).toBe(
+    "/Users/me/app-old/file.md",
+  );
 });

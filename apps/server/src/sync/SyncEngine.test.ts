@@ -220,8 +220,10 @@ it.effect(
       assert.isTrue(
         [...objects.keys()].some((k) => k.startsWith("Shared--" + id + "/文件/新资料.bin/")),
       );
-      for (const [key, data] of objects)
+      for (const [key, data] of objects) {
         assert.notMatch(key + Buffer.from(data).toString(), /private|weekly|quarterly|office/);
+        assert.notInclude(key + Buffer.from(data).toString(), a.workspace.root);
+      }
       assert.equal((yield* a.project("upload")).result, "unchanged");
       const list = yield* b.run({ type: "projectList" });
       assert.equal(list.cloudProjects?.[0]?.cloudId, id);
@@ -230,6 +232,10 @@ it.effect(
       const fetched = yield* b.project("download", id);
       assert.equal(fetched.result, "downloaded");
       assert.equal(fetched.projectBindings![0]!.sourceDevice, "office-host");
+      assert.notInclude(JSON.stringify(fetched), a.workspace.root);
+      assert.deepEqual((yield* b.run({ type: "projectRoots" })).projectRoots, [
+        { projectId: b.projectId, root: b.workspace.root, sourceRoots: [a.workspace.root] },
+      ]);
       assert.equal(objects.size, 6);
       assert.deepEqual(a.messages, b.messages);
       assert.equal(yield* fs.readFileString(b.report), "quarterly report");
@@ -245,6 +251,12 @@ it.effect(
       assert.equal((yield* a.project("download")).result, "downloaded");
       assert.deepEqual(a.messages, b.messages);
       assert.equal(yield* fs.readFileString(a.report), "updated");
+      assert.deepEqual((yield* a.run({ type: "projectRoots" })).projectRoots, [
+        { projectId: a.projectId, root: a.workspace.root, sourceRoots: [b.workspace.root] },
+      ]);
+      assert.deepEqual((yield* b.run({ type: "projectRoots" })).projectRoots?.[0]?.sourceRoots, [
+        a.workspace.root,
+      ]);
       assert.equal((yield* a.project("download")).result, "unchanged");
       assert.equal(objects.size, 10);
       a.messages.pop();

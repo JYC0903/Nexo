@@ -1,5 +1,11 @@
 import { isLocalEditorFileUrl } from "@t3tools/contracts";
-import { fileBasename, isAbsolutePath, workspaceRelativeFilePath } from "@t3tools/shared/path";
+import {
+  fileBasename,
+  isAbsolutePath,
+  isNetworkPath,
+  isWindowsDrivePath,
+  workspaceRelativeFilePath,
+} from "@t3tools/shared/path";
 import {
   inlineCodeFilePathCandidate,
   isRelativeFilePath,
@@ -7,7 +13,12 @@ import {
   parseMarkdownFileLink,
   resolveMarkdownFileLink,
 } from "@t3tools/shared/markdownLinks";
-import { parseFileUrlHref, splitFilePathPosition } from "@t3tools/shared/fileLinks";
+import {
+  formatFilePathPosition,
+  joinPath,
+  parseFileUrlHref,
+  splitFilePathPosition,
+} from "@t3tools/shared/fileLinks";
 
 import { formatWorkspaceRelativePath } from "./filePathDisplay";
 import { isTerminalLinkActivation } from "./terminal-links";
@@ -84,12 +95,14 @@ export function resolveInlineCodeFileLinkMeta(
   cwd?: string,
   baseDir: string | undefined = cwd,
   homeDirectory?: string,
+  syncedRoots?: readonly string[],
 ): MarkdownFileLinkMeta | null {
-  return memoized(
+  const meta = memoized(
     inlineCodeMetas,
     `${cwd ?? ""}\u0000${baseDir ?? ""}\u0000${homeDirectory ?? ""}\u0000${codeText}`,
     () => resolveInlineCodeFileLinkMetaUncached(codeText, cwd, baseDir, homeDirectory),
   );
+  return syncedFileLink(meta, cwd, syncedRoots);
 }
 
 function resolveInlineCodeFileLinkMetaUncached(
@@ -125,13 +138,15 @@ export function resolveMarkdownFileLinkMeta(
   cwd?: string,
   baseDir: string | undefined = cwd,
   homeDirectory?: string,
+  syncedRoots?: readonly string[],
 ): MarkdownFileLinkMeta | null {
   if (href === undefined) return null;
-  return memoized(
+  const meta = memoized(
     linkMetas,
     `${cwd ?? ""}\u0000${baseDir ?? ""}\u0000${homeDirectory ?? ""}\u0000${href}`,
     () => resolveMarkdownFileLinkMetaUncached(href, cwd, baseDir, homeDirectory),
   );
+  return syncedFileLink(meta, cwd, syncedRoots);
 }
 
 function resolveMarkdownFileLinkMetaUncached(
@@ -160,5 +175,56 @@ function resolveMarkdownFileLinkMetaUncached(
       workspaceRelativeFilePath(baseDir, cwd) === "."
         ? sourcePath
         : null,
+  };
+}
+
+// Map parsed file targets only. Rewriting Markdown would also change code samples,
+// citation offsets and the message prefix compared on the next sync.
+export function syncedFilePath(
+  path: string,
+  cwd: string | undefined,
+  roots: readonly string[] | undefined,
+) {
+  if (
+    !roots?.length ||
+    !cwd ||
+    !isAbsolutePath(path) ||
+    isNetworkPath(path) ||
+    isNetworkPath(cwd) ||
+    workspaceRelativeFilePath(path, cwd) !== null
+  )
+    return path;
+  for (const root of roots) {
+    if (!isAbsolutePath(root) || isNetworkPath(root) || /^(?:[A-Za-z]:)?[\\/]*$/.test(root))
+      continue;
+    const relative = workspaceRelativeFilePath(path, root);
+    if (
+      !relative ||
+      relative === "." ||
+      /[\\:\0]/.test(relative) ||
+      relative.split("/").some((part) => part === ".." || part === ".")
+    )
+      continue;
+    return joinPath(cwd, relative, isWindowsDrivePath(cwd) ? "\\" : "/");
+  }
+  return path;
+}
+
+function syncedFileLink(
+  meta: MarkdownFileLinkMeta | null,
+  cwd: string | undefined,
+  roots: readonly string[] | undefined,
+): MarkdownFileLinkMeta | null {
+  if (!meta || !roots?.length || meta.workspaceLookupPath !== null) return meta;
+  const filePath = syncedFilePath(meta.filePath, cwd, roots);
+  if (filePath === meta.filePath) return meta;
+  const targetPath = formatFilePathPosition({ ...meta, path: filePath });
+  return {
+    ...meta,
+    filePath,
+    targetPath,
+    displayPath: formatWorkspaceRelativePath(targetPath, cwd),
+    workspaceRelativePath: workspaceRelativeFilePath(filePath, cwd),
+    workspaceLookupPath: null,
   };
 }
