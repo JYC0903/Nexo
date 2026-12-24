@@ -9,7 +9,7 @@ import type {
   OssSyncSnapshot,
 } from "@t3tools/contracts";
 import { useGT } from "gt-react";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { requestConfirmDialog } from "~/confirmDialog";
 import { useClientSettings } from "~/hooks/useSettings";
@@ -22,7 +22,7 @@ import { RefreshIcon } from "../ui/refresh-icon";
 import { Toggle, ToggleGroup } from "../ui/toggle-group";
 import { LocalProjectPicker, type ProjectOption } from "./OssSyncProjectPicker";
 import { OssSyncCloud } from "./OssSyncCloud";
-import { syncMessage, syncFailure, type RunOssSync } from "./OssSync.logic";
+import { confirmProjectSync, syncMessage, syncFailure, type RunOssSync } from "./OssSync.logic";
 import { SettingsSection } from "./settingsLayout";
 
 type ProjectProps = {
@@ -145,6 +145,14 @@ export function OssSyncProjects({
     () => new Set(bindings.map((binding) => binding.projectId)),
   );
   const [batch, setBatch] = useState<Batch | null>(null);
+  const uploadBatch = useRef(0);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- The shared confirmation dialog can outlive this settings page.
+  useEffect(
+    () => () => {
+      uploadBatch.current++;
+    },
+    [],
+  );
   const [cloud, setCloud] = useState<OssSyncSnapshot["cloudProjects"] | null>(null);
   const fromCloud = cloud !== null;
   const busy = pending !== null || batch?.running === true || cloudBusy;
@@ -257,6 +265,7 @@ export function OssSyncProjects({
 
   async function syncSelected() {
     if (!selectedProjects.length) return;
+    const ticket = ++uploadBatch.current;
     onReset();
     setBatch({
       running: true,
@@ -266,7 +275,7 @@ export function OssSyncProjects({
         status: "pending",
       })),
     });
-    const failed = new Set<ProjectId>();
+    const remaining = new Set<ProjectId>();
     for (const option of selectedProjects) {
       updateBatchRow(option.id, { status: "running" });
       const binding = byId.get(option.id);
@@ -282,14 +291,27 @@ export function OssSyncProjects({
         error = message;
         reason = itemReason ?? null;
       });
+      if (ticket !== uploadBatch.current) return;
       const preview = previewed?.projectPreview;
       if (!preview) {
         if (!error) {
           setBatch(null);
           return;
         }
-        failed.add(option.id);
+        remaining.add(option.id);
         updateBatchRow(option.id, { status: "error", message: error, reason });
+        continue;
+      }
+      const confirmed = await confirmProjectSync(
+        { ...target, mode: binding ? "auto" : preview.mode },
+        option.title,
+        preview,
+        gt,
+      );
+      if (ticket !== uploadBatch.current) return;
+      if (!confirmed) {
+        remaining.add(option.id);
+        updateBatchRow(option.id, { status: "done", message: gt`Skipped this project.` });
         continue;
       }
       error = undefined;
@@ -297,23 +319,20 @@ export function OssSyncProjects({
       const result = await run(
         {
           type: "projectSync",
-          target: {
-            ...target,
-            mode: binding ? "auto" : preview.mode,
-            previewId: preview.previewId,
-          },
+          target: confirmed,
         },
         (message, itemReason) => {
           error = message;
           reason = itemReason ?? null;
         },
       );
+      if (ticket !== uploadBatch.current) return;
       if (!result) {
         if (!error) {
           setBatch(null);
           return;
         }
-        failed.add(option.id);
+        remaining.add(option.id);
         updateBatchRow(option.id, { status: "error", message: error, reason });
         continue;
       }
@@ -323,7 +342,7 @@ export function OssSyncProjects({
         summary: result.projectPreview,
       });
     }
-    setChecked(new Set(failed));
+    setChecked(remaining);
     setBatch((current) => (current ? { ...current, running: false } : current));
   }
 

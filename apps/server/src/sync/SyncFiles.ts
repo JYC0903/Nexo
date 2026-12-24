@@ -345,9 +345,21 @@ export async function restoreFile(
 }
 
 const projectChunkSize = 8 * 1024 * 1024;
-const maxProjectFiles = 4096;
-const maxProjectBytes = 512 * 1024 * 1024;
-const maxProjectEntries = 8192;
+const projectLimits = { files: 4096, bytes: 512 * 1024 * 1024, entries: 8192 };
+// Even a confirmed scan must bound the in-memory index and the subsequent file reads.
+const maxProjectEntries = 65_536;
+const maxProjectBytes = 32 * 1024 ** 3;
+
+function projectOverLimit(files: number, bytes: number, entries: number) {
+  const limits = projectLimits;
+  if (files <= limits.files && bytes <= limits.bytes && entries <= limits.entries) return undefined;
+  return {
+    ...(files > limits.files && { files: { actual: files, limit: limits.files } }),
+    ...(bytes > limits.bytes && { bytes: { actual: bytes, limit: limits.bytes } }),
+    ...(entries > limits.entries && { entries: { actual: entries, limit: limits.entries } }),
+  };
+}
+
 const projectTextFile = /\.(?:md|markdown|txt|csv|tsv)$/i;
 const systemMetadata = /^(?:\.DS_Store|Thumbs\.db)$/i;
 const projectExcluded =
@@ -493,8 +505,7 @@ export async function projectFiles(
         if (info.isDirectory() && !(await stat(NodePath.join(file, ".git")))) {
           await walk(file, path + "/");
         } else if (info.isFile() && info.nlink === 1) {
-          if (entries.length >= maxProjectFiles || totalBytes + info.size > maxProjectBytes)
-            throw fail("size");
+          if (totalBytes + info.size > maxProjectBytes) throw fail("size");
           totalBytes += info.size;
           entries.push({ path, size: info.size, mtimeMs: info.mtimeMs, ctimeMs: info.ctimeMs });
           sources.set(path, { file, info });
@@ -583,6 +594,15 @@ export async function projectFiles(
         );
       });
     }
-    return { mode: selected, entries, emptyDirectories, accepts, read: readEntry, restore, mkdir };
+    return {
+      mode: selected,
+      entries,
+      emptyDirectories,
+      overLimit: projectOverLimit(entries.length, totalBytes, visited),
+      accepts,
+      read: readEntry,
+      restore,
+      mkdir,
+    };
   });
 }

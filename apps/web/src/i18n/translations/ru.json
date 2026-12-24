@@ -16,6 +16,20 @@
   "e22b1adb5a4193d1": "В облаке есть более новые изменения. Сначала получите их в разделе «Облачные проекты», а затем отправьте свои.",
   "78bb9dca07ee9274": "Upload conversations, attachments, confirmed memories, and non-Git project files to the cloud. Fetch them from Cloud projects on the other computer.",
   "8d6e815eebbab1ab": ["Получить выбранные проекты (", ["count"], ")"],
+  "a021b18a8917f464": [
+    "В этот раз отправить «",
+    ["title"],
+    "», несмотря на превышение стандартных лимитов?"
+  ],
+  "fcec786fab83dfea": [
+    "В этот раз скачать «",
+    ["title"],
+    "», несмотря на превышение стандартных лимитов?"
+  ],
+  "44d6e70db359310e": ["Локальные файлы: ", ["actual"], " (лимит ", ["limit"], ")"],
+  "bf1c4920d519b494": ["Общий размер на диске: ", ["actual"], " (лимит ", ["limit"], ")"],
+  "b0ecca6044104814": ["Проверено элементов: ", ["actual"], " (лимит ", ["limit"], ")"],
+  "50297183178077ab": "Синхронизация больших проектов может занять больше времени и повлечь расходы на OSS. Отмена пропустит только этот проект.",
   "335b8acd6e81ca13": "Сначала загрузите репозиторий Git, затем выберите соответствующий локальный проект. Первое получение только скачивает. Последующие получения скачивают изменения из облака.",
   "20e926ce1e2dd475": "Выберите соответствующий локальный проект. Первое получение только скачивает. Последующие получения скачивают изменения из облака.",
   "e08d9f87f80f72b7": "Источник ключа API",
@@ -19174,6 +19188,7 @@
   "c25215fb0fe7b236": "Уведомления об открытом ПО недоступны",
   "dfabc4c20ab78d41": "Нет лицензий по этому запросу.",
   "a6f0345697704afa": "Загрузка уведомлений об открытом ПО…",
+  "d8ba9f12d4bce467": "Проект пропущен.",
   "4f48a8b5090ef1fa": "Remove OSS credentials, the recovery key and all sync links from this machine? Local threads and cloud copies will remain. Make sure you have a separate copy of the recovery key.",
   "ab036b96543aa749": "Alibaba Cloud OSS",
   "3e5725ca63191544": "Use the same private bucket, prefix and recovery key on each device. Contents are encrypted before upload. OSS storage and requests may incur charges.",

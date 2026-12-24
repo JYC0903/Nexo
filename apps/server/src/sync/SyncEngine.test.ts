@@ -169,6 +169,45 @@ const setup = Effect.gen(function* () {
 });
 
 it.effect(
+  "requires a matching large-project confirmation before upload and still checks sensitive text",
+  () =>
+    Effect.gen(function* () {
+      const { a, objects, fs } = yield* setup;
+      yield* a.save;
+      const limit = 512 * 1024 ** 2;
+      yield* fs.writeFileString(a.report, "token: synthetic value");
+      yield* fs.truncate(a.report, limit);
+      assert.isUndefined((yield* a.preview("upload")).projectPreview?.overLimit);
+      yield* fs.truncate(a.report, limit + 1);
+      const preview = (yield* a.preview("upload")).projectPreview!;
+      assert.deepEqual(preview.overLimit, { bytes: { actual: limit + 1, limit } });
+      const target = {
+        ...a.projectTarget,
+        direction: "upload" as const,
+        previewId: preview.previewId,
+      };
+      assert.equal((yield* Effect.flip(a.run({ type: "projectSync", target }))).reason, "size");
+      const confirmed = { ...target, confirmLargeProject: true as const };
+      yield* fs.truncate(a.report, limit + 2);
+      assert.equal(
+        (yield* Effect.flip(a.run({ type: "projectSync", target: confirmed }))).reason,
+        "conflict",
+      );
+      const fresh = (yield* a.preview("upload")).projectPreview!;
+      assert.equal(
+        (yield* Effect.flip(
+          a.run({
+            type: "projectSync",
+            target: { ...confirmed, previewId: fresh.previewId },
+          }),
+        )).reason,
+        "sensitive",
+      );
+      assert.equal(objects.size, 0);
+    }).pipe(Effect.provide(layer)),
+);
+
+it.effect(
   "previews, links once across different roots and exchanges only changed project resources",
   () =>
     Effect.gen(function* () {

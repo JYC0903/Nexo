@@ -1,5 +1,43 @@
-import type { OssSyncInput, OssSyncSnapshot } from "@t3tools/contracts";
+import type { OssProjectTarget, OssSyncInput, OssSyncSnapshot } from "@t3tools/contracts";
 import type { useGT } from "gt-react";
+import { requestConfirmDialog } from "~/confirmDialog";
+import { formatFixed } from "~/lib/formatBytes";
+
+function projectSize(bytes: number) {
+  if (bytes >= 1024 ** 3) return `${formatFixed(bytes / 1024 ** 3, 2)} GiB`;
+  return `${Math.ceil(bytes / 1024 ** 2)} MiB`;
+}
+
+export async function confirmProjectSync(
+  target: OssProjectTarget,
+  title: string,
+  preview: NonNullable<OssSyncSnapshot["projectPreview"]>,
+  gt: ReturnType<typeof useGT>,
+): Promise<OssProjectTarget | null> {
+  const next = { ...target, previewId: preview.previewId };
+  if (!preview.overLimit) return next;
+  const { files, bytes, entries } = preview.overLimit;
+  const lines = [
+    target.direction === "upload"
+      ? gt`Upload “${{ title }}” above the default limits this time?`
+      : gt`Fetch “${{ title }}” above the default limits this time?`,
+  ];
+  if (files)
+    lines.push(gt`Local files: ${{ actual: files.actual }} (limit ${{ limit: files.limit }})`);
+  if (bytes)
+    lines.push(
+      gt`Local size: ${{ actual: projectSize(bytes.actual) }} (limit ${{ limit: projectSize(bytes.limit) }})`,
+    );
+  if (entries)
+    lines.push(
+      gt`Scanned entries: ${{ actual: entries.actual }} (limit ${{ limit: entries.limit }})`,
+    );
+  lines.push(
+    gt`Large projects may take longer and incur OSS charges. Cancel to skip this project.`,
+  );
+  if (!(await requestConfirmDialog(lines.join("\n")))) return null;
+  return { ...next, confirmLargeProject: true };
+}
 
 // Do not surface raw command errors, including errors from the storage provider.
 export function syncFailure(reason: unknown, gt: ReturnType<typeof useGT>) {

@@ -14,8 +14,10 @@ export type OssSyncConfig = typeof OssSyncConfig.Type;
 const syncId = Schema.String.check(Schema.isPattern(/^[a-f0-9]{32}$/));
 const projectMode = Schema.Literals(["git", "full"]);
 const previewId = Schema.String.check(Schema.isPattern(/^[a-f0-9]{64}$/));
+const exceededLimit = Schema.Struct({ actual: NonNegativeInt, limit: NonNegativeInt });
 export const OssProjectTarget = Schema.Struct({
   previewId: Schema.optionalKey(previewId),
+  confirmLargeProject: Schema.optionalKey(Schema.Literal(true)),
   projectId: ProjectId,
   cloudId: Schema.optionalKey(syncId),
   mode: Schema.Literals(["auto", "git", "full"]),
@@ -89,6 +91,13 @@ export const OssSyncSnapshot = Schema.Struct({
   projectPreview: Schema.optionalKey(
     Schema.Struct({
       previewId,
+      overLimit: Schema.optionalKey(
+        Schema.Struct({
+          files: Schema.optionalKey(exceededLimit),
+          bytes: Schema.optionalKey(exceededLimit),
+          entries: Schema.optionalKey(exceededLimit),
+        }),
+      ),
       mode: projectMode,
       threads: NonNegativeInt,
       files: NonNegativeInt,

@@ -26,7 +26,7 @@ import { useAtomCommand } from "~/state/use-atom-command";
 import { getEnvironmentBrowsePlatform } from "../CommandPalette.logic";
 import { Button } from "../ui/button";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
-import { syncMessage, type RunOssSync } from "./OssSync.logic";
+import { confirmProjectSync, syncMessage, type RunOssSync } from "./OssSync.logic";
 import { OssSyncFolder } from "./OssSyncFolder";
 import { LocalProjectPicker } from "./OssSyncProjectPicker";
 
@@ -223,13 +223,20 @@ export function OssSyncCloud({
         const checked = await run({ type: "projectPreview", target }, onError);
         if (batch.current !== ticket) return;
         if (checked?.projectPreview) {
-          result = await run(
-            {
-              type: "projectSync",
-              target: { ...target, previewId: checked.projectPreview.previewId },
-            },
-            onError,
+          const confirmed = await confirmProjectSync(
+            target,
+            labelFor(item),
+            checked.projectPreview,
+            gt,
           );
+          if (batch.current !== ticket) return;
+          if (!confirmed) {
+            setOutcomes((previous) =>
+              new Map(previous).set(cloudId, { message: gt`Skipped this project.` }),
+            );
+            continue;
+          }
+          result = await run({ type: "projectSync", target: confirmed }, onError);
           if (batch.current !== ticket) return;
         }
       }

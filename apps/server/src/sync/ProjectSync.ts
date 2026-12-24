@@ -285,6 +285,7 @@ const scanProject = Effect.fn("OssSync.scan")(function* (
       bound?.revision,
       files.entries,
       files.emptyDirectories,
+      files.overLimit,
       fileSignature,
       items,
       noteInputs,
@@ -349,7 +350,6 @@ const scanProject = Effect.fn("OssSync.scan")(function* (
 type Plan = {
   readonly direction: Direction;
   readonly filePlan: Awaited<ReturnType<Scanned["transfer"]["planFiles"]>>;
-  readonly previewId: string;
   readonly conflicts: number;
   readonly alreadyUploaded: boolean;
 };
@@ -502,7 +502,6 @@ const planProject = Effect.fn("OssSync.plan")(function* (
   return {
     direction,
     filePlan,
-    previewId: scan.previewId,
     conflicts: filePlan.conflicts,
     alreadyUploaded,
   };
@@ -761,6 +760,16 @@ export const syncProject = Effect.fn("OssSync.project")(function* (
   report?: (progress: OssProjectProgress) => void,
 ) {
   const scan = yield* scanProject(deps, state, target, report);
+  if (!preview && target.previewId !== scan.previewId) return yield* fail("conflict");
+  // Planning an incremental transfer can read every local byte. Ask before that work.
+  if (scan.files.overLimit) {
+    if (preview)
+      return {
+        projectPreview: { ...scan.projectPreview, overLimit: scan.files.overLimit },
+        result: "ok" as const,
+      };
+    if (!target.confirmLargeProject) return yield* fail("size");
+  }
   const plan = yield* planProject(deps, scan, report);
   const projectPreview = {
     ...scan.projectPreview,
@@ -771,7 +780,6 @@ export const syncProject = Effect.fn("OssSync.project")(function* (
     ...(plan.filePlan.conflictPaths.length ? { conflictFiles: plan.filePlan.conflictPaths } : {}),
   };
   if (preview) return { projectPreview, result: "ok" as const };
-  if (target.previewId !== plan.previewId) return yield* fail("conflict");
   if (plan.alreadyUploaded && scan.head) {
     for (const key of scan.keys) {
       if (scan.skipped.has(key)) continue;

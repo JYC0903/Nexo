@@ -9,6 +9,20 @@
   "e22b1adb5a4193d1": "La nube tiene cambios más recientes. Descárgalos primero desde «Proyectos en la nube» y luego sube los tuyos.",
   "78bb9dca07ee9274": "Upload conversations, attachments, confirmed memories, and non-Git project files to the cloud. Fetch them from Cloud projects on the other computer.",
   "8d6e815eebbab1ab": ["Descargar proyectos seleccionados (", ["count"], ")"],
+  "a021b18a8917f464": [
+    "¿Subir «",
+    ["title"],
+    "» esta vez aunque supere los límites predeterminados?"
+  ],
+  "fcec786fab83dfea": [
+    "¿Descargar «",
+    ["title"],
+    "» esta vez aunque supere los límites predeterminados?"
+  ],
+  "44d6e70db359310e": ["Archivos locales: ", ["actual"], " (límite ", ["limit"], ")"],
+  "bf1c4920d519b494": ["Tamaño local: ", ["actual"], " (límite ", ["limit"], ")"],
+  "b0ecca6044104814": ["Entradas examinadas: ", ["actual"], " (límite ", ["limit"], ")"],
+  "50297183178077ab": "Los proyectos grandes pueden tardar más y generar cargos de OSS. Cancelar solo omite este proyecto.",
   "335b8acd6e81ca13": "Primero extrae el repositorio Git y luego selecciona su proyecto local. La primera descarga solo descarga; las siguientes descargan los cambios de la nube.",
   "20e926ce1e2dd475": "Selecciona el proyecto local correspondiente. La primera descarga solo descarga; las siguientes descargan los cambios de la nube.",
   "e08d9f87f80f72b7": "Origen de la clave API",
@@ -17904,6 +17918,7 @@
   "c25215fb0fe7b236": "Los avisos de código abierto no están disponibles",
   "dfabc4c20ab78d41": "Ninguna licencia coincide con esa búsqueda.",
   "a6f0345697704afa": "Cargando avisos de código abierto…",
+  "d8ba9f12d4bce467": "Proyecto omitido.",
   "4f48a8b5090ef1fa": "Remove OSS credentials, the recovery key and all sync links from this machine? Local threads and cloud copies will remain. Make sure you have a separate copy of the recovery key.",
   "ab036b96543aa749": "Alibaba Cloud OSS",
   "3e5725ca63191544": "Use the same private bucket, prefix and recovery key on each device. Contents are encrypted before upload. OSS storage and requests may incur charges.",

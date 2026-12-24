@@ -13,6 +13,7 @@ import { localEnvironmentIdAtom } from "~/state/primaryEnvironment";
 import { environmentProjects, projectEnvironment } from "~/state/projects";
 import { act, render, type Screen } from "../../../test/render";
 import "~/index.css";
+import { ConfirmDialogHost } from "../ConfirmDialogHost";
 import { OssSyncSettings } from "./OssSyncSettings";
 
 const environmentId = EnvironmentId.make("local");
@@ -266,6 +267,59 @@ it("selects all local projects and syncs them one after another", async () => {
   expect(text.match(/Uploaded to OSS\./g)).toHaveLength(2);
 });
 
+it("skips only the cancelled large project and confirms the next preview separately", async () => {
+  const large = {
+    ...projectPreview,
+    mode: "full" as const,
+    files: 5775,
+    bytes: 4595615007,
+    overLimit: {
+      files: { actual: 5775, limit: 4096 },
+      bytes: { actual: 4595615007, limit: 512 * 1024 ** 2 },
+    },
+  };
+  using rpc = vi
+    .spyOn(ossSync, "run")
+    .mockReturnValueOnce(success())
+    .mockReturnValueOnce(success({ projectPreview: { ...large, previewId: "c".repeat(64) } }))
+    .mockReturnValueOnce(success({ projectPreview: large }))
+    .mockReturnValueOnce(success({ projectPreview: large, result: "uploaded" }));
+  await using screen = await render(
+    <>
+      {settings()}
+      <ConfirmDialogHost />
+    </>,
+  );
+  await screen.getByRole("checkbox", { name: "Select all" }).click();
+  await screen.getByRole("button", { name: "Upload selected projects (2)" }).click();
+  const dialog = page.getByRole("alertdialog");
+  await expect.element(dialog.getByRole("heading", { name: /Home/ })).toBeVisible();
+  expect(dialog.element().textContent).toContain("5775 (limit 4096)");
+  expect(dialog.element().textContent).toContain("4.28 GiB (limit 512 MiB)");
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await expect.element(dialog.getByRole("heading", { name: /Office/ })).toBeVisible();
+  expect(rpc.mock.calls.map((call) => call[1].input.type)).toEqual([
+    "status",
+    "projectPreview",
+    "projectPreview",
+  ]);
+  await dialog.getByRole("button", { name: "Confirm" }).click();
+  await expect.element(screen.getByText("Skipped this project.")).toBeVisible();
+  await screen.getByRole("button", { name: "Done" }).click();
+  expect(rpc.mock.calls.at(-1)?.[1].input).toEqual({
+    type: "projectSync",
+    target: {
+      projectId,
+      direction: "upload",
+      mode: "full",
+      previewId: large.previewId,
+      confirmLargeProject: true,
+    },
+  });
+  await expect.element(screen.getByRole("checkbox", { name: "Home" })).toBeChecked();
+  await expect.element(screen.getByRole("checkbox", { name: "Office" })).not.toBeChecked();
+});
+
 it("shows a retryable failure when the sync conflicts after the internal preview", async () => {
   using rpc = vi
     .spyOn(ossSync, "run")
@@ -372,6 +426,7 @@ it("keeps linked cloud projects visible with a linked marker", async () => {
 });
 
 it("matches an unambiguous project only after confirmation and safely creates the remaining folders in one batch", async () => {
+  using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("Linux");
   const remote = {
     title: "Home",
     cloudId: "d".repeat(32),
@@ -439,6 +494,7 @@ it("matches an unambiguous project only after confirmation and safely creates th
 });
 
 it("reuses the created project after the first download fails", async () => {
+  using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("Linux");
   const remote = {
     title: "Report",
     cloudId: "e".repeat(32),
