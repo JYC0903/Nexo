@@ -4,6 +4,7 @@ import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
+import * as NodeStringDecoder from "node:string_decoder";
 import { OssSyncError } from "@t3tools/contracts";
 import { isNetworkPath } from "@t3tools/shared/path";
 import * as Schema from "effect/Schema";
@@ -44,10 +45,11 @@ function checkContent(file: FileData, secrets: readonly string[] = []) {
   if (secrets.some((s) => s && (data.includes(s) || file.path.includes(s))))
     throw fail("sensitive");
   if (!textFile.test(file.path)) return;
+  const scan = projectTextScanner();
   for (let i = 0; i < data.length; i += 65536) {
-    const text = data.toString("utf8", Math.max(i - 512, 0), i + 65536);
-    if (isSensitiveMemory(text)) throw fail("sensitive");
+    scan(data.subarray(i, i + 65536));
   }
+  scan();
 }
 
 async function localIO<T>(work: () => Promise<T>) {
@@ -408,22 +410,44 @@ async function fileDigest(file: string, info: NodeFS.Stats) {
   return hash.digest("hex");
 }
 
-// Streaming scan for project text files; `tail` carries the previous chunk so a match
-// spanning the chunk boundary is still seen.
-function scanProjectText(path: string, chunk: Uint8Array, tail: Buffer): Buffer {
-  if (!projectTextFile.test(path)) return Buffer.alloc(0);
-  const data = Buffer.from(chunk.buffer, chunk.byteOffset, chunk.byteLength);
-  const window = tail.length ? Buffer.concat([tail, data]) : data;
-  if (isSensitiveMemory(window.toString("utf8"))) throw fail("sensitive");
-  return Buffer.from(window.subarray(Math.max(0, window.length - 512)));
+const rolloutUuid = /[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}/i.source;
+const rolloutReference = new RegExp(
+  String.raw`(?<![\w+=-])rollout-\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-${rolloutUuid}(?:_${rolloutUuid})?\.jsonl(?:\.zst)?(?![\w+=-]|\.\w)`,
+  "gi",
+);
+
+function projectTextScanner() {
+  const decoder = new NodeStringDecoder.StringDecoder("utf8");
+  let tail = "";
+  return (chunk?: Uint8Array) => {
+    const text = tail + (chunk ? decoder.write(chunk) : decoder.end());
+    // A split rollout name looks like a long token until its extension and boundary arrive.
+    const partial = chunk ? (/rollout-[\w.-]{0,112}$/i.exec(text)?.[0] ?? "") : "";
+    const complete = text.slice(0, text.length - partial.length);
+    const checked = complete.replace(rolloutReference, "rollout.jsonl");
+    if (isSensitiveMemory(checked)) throw fail("sensitive");
+    tail = checked.slice(-512) + partial;
+    return partial.length;
+  };
 }
 
-async function* scannedProjectText(path: string, chunks: AsyncIterable<Uint8Array>) {
-  let tail: Buffer = Buffer.alloc(0);
+async function* scannedProjectText<T extends Uint8Array>(path: string, chunks: AsyncIterable<T>) {
+  if (!projectTextFile.test(path)) return yield* chunks;
+  const scan = projectTextScanner();
+  const pending: T[] = [];
+  let buffered = 0;
   for await (const chunk of chunks) {
-    tail = scanProjectText(path, chunk, tail);
-    yield chunk;
+    const deferred = scan(chunk);
+    pending.push(chunk);
+    buffered += chunk.byteLength;
+    while (pending.length && buffered - pending[0]!.byteLength >= deferred) {
+      const ready = pending.shift()!;
+      buffered -= ready.byteLength;
+      yield ready;
+    }
   }
+  scan();
+  yield* pending;
 }
 
 type ProjectFile = { path: string; size: number };
@@ -544,11 +568,10 @@ export async function projectFiles(
       if (!source || entry.size !== source.info.size) throw fail("invalid");
       try {
         await verifyIndex();
-        let tail: Buffer = Buffer.alloc(0);
-        for await (const chunk of readChunks(source.file, source.info, projectChunkSize)) {
-          tail = scanProjectText(entry.path, chunk, tail);
-          yield chunk;
-        }
+        yield* scannedProjectText(
+          entry.path,
+          readChunks(source.file, source.info, projectChunkSize),
+        );
         await verifyIndex();
       } catch (error) {
         if (isSyncError(error)) throw error;

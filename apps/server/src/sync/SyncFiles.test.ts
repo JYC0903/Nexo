@@ -309,6 +309,35 @@ describe("project file sync", () => {
     });
   });
 
+  it("keeps rollout references byte-for-byte across chunks without exempting nearby secrets", async () => {
+    await using f = await fixture();
+    const id = "019a5f00-0000-7000-8000-00000000000a";
+    const stem = "rollout-2026-08-24T11-00-00-" + id;
+    const name = stem + ".jsonl";
+    const text = "来源 `sessions/" + name + "`\n" + stem + "_" + id + ".jsonl.zst\n";
+    await f.write("notes.md", text);
+    expect(await scanFiles(f.root, ["notes.md"])).toEqual([doc("notes.md", text)]);
+    const scan = await projectFiles(f.root, "full", []);
+    expect(Buffer.concat(await Array.fromAsync(scan.read(scan.entries[0]!))).toString()).toBe(text);
+    await scan.restore("copy.md", chunks(text.slice(0, 65), text.slice(65, 70), text.slice(70)));
+    expect(await NodeFSP.readFile(f.path("copy.md"), "utf8")).toBe(text);
+    for (const unsafe of [
+      stem,
+      "prefix-" + name,
+      name + ".bak",
+      "token: " + name,
+      name + "\n" + "X".repeat(48),
+      name + "\nBearer synthetic",
+    ]) {
+      await expect(
+        scan.restore("unsafe.md", chunks(unsafe.slice(0, 60), unsafe.slice(60))),
+      ).rejects.toMatchObject({
+        reason: "sensitive",
+      });
+    }
+    expect(await NodeFSP.readdir(f.root)).not.toContain("unsafe.md");
+  });
+
   it("allows a fast-forward but keeps both copies after concurrent edits", async () => {
     await using f = await fixture();
     const scan = await projectFiles(f.root, "full", []);

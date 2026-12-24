@@ -317,7 +317,6 @@ export function projectTransfer(
           const digest = hash.digest("hex");
           checksums.set(entry.path, digest);
           if (digest === current.sha) continue;
-          bytes += entry.size - current.size;
         }
         uploads.push(entry);
       }
@@ -362,6 +361,13 @@ export function projectTransfer(
         directories.delete(path.slice(0, i));
     }
     async function apply() {
+      const pending: Array<() => Promise<string>> = [];
+      async function flush() {
+        const results = await Promise.allSettled(pending.splice(0).map((send) => send()));
+        for (const result of results) if (result.status === "rejected") throw result.reason;
+      }
+      if (uploads.length > 1 || uploads.some((entry) => entry.size > 8 * 1024 * 1024))
+        await archive.indexObjects(id, title);
       for (const [index, entry] of uploads.entries()) {
         progress("upload", index + 1, uploads.length, entry.path);
         const hash = NodeCrypto.createHash("sha256");
@@ -376,13 +382,19 @@ export function projectTransfer(
           tail = Buffer.from(chunk.subarray(-overlap));
           hash.update(chunk);
           const digest = archive.hash(chunk);
-          parts.push(known.has(digest) ? digest : await put("文件/" + entry.path, chunk));
+          parts.push(digest);
+          if (!known.has(digest)) {
+            known.add(digest);
+            pending.push(() => put("文件/" + entry.path, chunk));
+            if (pending.length === 4) await flush();
+          }
         }
         const sha = hash.digest("hex");
         if (checksums.has(entry.path) && checksums.get(entry.path) !== sha)
           throw new OssSyncError({ reason: "busy" });
         cloud.set(entry.path, { path: entry.path, size: entry.size, chunks: parts, sha });
       }
+      await flush();
       for (const path of directories) if (local.accepts(path)) await local.mkdir(path);
       for (const [index, { file, previous }] of downloads.entries()) {
         progress("download", index + 1, downloads.length, file.path);

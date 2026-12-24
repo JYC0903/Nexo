@@ -115,6 +115,33 @@ function checkManifest(value: unknown, parent: string): Manifest {
   return value;
 }
 
+export async function writeVerified(
+  store: ArchiveStore,
+  path: string,
+  data: Uint8Array,
+  verify: () => Promise<void>,
+) {
+  let uncertain: OssStoreError | undefined;
+  try {
+    await store.put(path, data);
+  } catch (error) {
+    if (!isStoreError(error)) throw error;
+    if (error.code === "network" || error.code === "timeout") uncertain = error;
+    else if (error.code !== "conflict") throw error;
+  }
+  try {
+    await verify();
+  } catch (error) {
+    if (
+      uncertain &&
+      isStoreError(error) &&
+      (error.code === "notFound" || error.code === "network" || error.code === "timeout")
+    )
+      throw uncertain;
+    throw error;
+  }
+}
+
 export function archiveCipher(
   store: ArchiveStore,
   recoveryKey: string,
@@ -147,12 +174,9 @@ export function archiveCipher(
     }
   }
   async function write(path: string, data: Uint8Array) {
-    try {
-      await store.put(path, seal(path, data));
-    } catch (error) {
-      if (!isStoreError(error) || error.code !== "conflict") throw error;
-    }
-    if (!(await open(path)).equals(data)) throw invalid();
+    await writeVerified(store, path, seal(path, data), async () => {
+      if (!(await open(path)).equals(data)) throw invalid();
+    });
   }
   return { id, open, write };
 }

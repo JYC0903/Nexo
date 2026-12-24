@@ -41,6 +41,7 @@ const setup = Effect.gen(function* () {
   const faults = { timeout: false, offline: false, beforePublish: () => Promise.resolve() };
   const store: ArchiveStore = {
     async get(key) {
+      if (faults.offline) throw new OssStoreError({ code: "network" });
       const value = objects.get(key);
       if (!value) throw new OssStoreError({ code: "notFound" });
       return value;
@@ -165,7 +166,7 @@ const setup = Effect.gen(function* () {
       save: engine.run({ type: "save", config }),
     };
   });
-  return { a: yield* device("office"), b: yield* device("home"), faults, objects, fs };
+  return { a: yield* device("office"), b: yield* device("home"), faults, objects, fs, store };
 });
 
 it.effect(
@@ -352,26 +353,96 @@ it.effect("keeps same-named projects independent and supports unlinking and re-l
 );
 
 it.effect(
-  "rejects credential files and recovers an uncertain project publish through explicit linking",
+  "replaces escaped rollout references once and restores the original bytes on another device",
   () =>
     Effect.gen(function* () {
-      const { a, b, fs, faults, objects } = yield* setup;
+      const { a, b, fs, objects } = yield* setup;
       yield* a.save;
-      yield* fs.writeFileString(a.report, config.recoveryKey);
-      assert.equal((yield* Effect.flip(a.project("upload"))).reason, "sensitive");
-      assert.equal(objects.size, 0);
-      yield* fs.writeFileString(a.report, "safe");
-      faults.timeout = true;
-      assert.equal((yield* Effect.flip(a.project("upload"))).reason, "timeout");
-      const size = objects.size;
-      assert.equal((yield* Effect.flip(a.project("upload"))).reason, "conflict");
-      const id = (yield* a.run({ type: "projectList" })).cloudProjects![0]!.cloudId;
-      yield* a.project("download", id);
-      assert.equal(objects.size, size);
-      yield* b.run({ type: "save", config: { ...config, recoveryKey: "b".repeat(64) } });
-      assert.equal((yield* Effect.flip(b.project("upload"))).reason, "key");
-      assert.equal(objects.size, size);
+      yield* b.save;
+      const original = [1, 2, 3]
+        .map(
+          (n) =>
+            "记录 rollout-2026-12-24T12-00-00-019a5f00-0000-7000-8000-00000000000" + n + ".jsonl\n",
+        )
+        .join("");
+      const escaped = original.replaceAll("-019a", "\\-019a");
+      yield* fs.writeFileString(a.report, escaped);
+      const id = (yield* a.project("upload")).projectBindings![0]!.cloudId;
+      yield* b.project("download", id);
+      assert.equal(yield* fs.readFileString(b.report), escaped);
+      yield* fs.writeFileString(a.report, original);
+      const preview = (yield* a.preview("upload")).projectPreview!;
+      assert.equal(preview.pendingFiles, 1);
+      assert.equal(preview.bytes, Buffer.byteLength(original));
+      assert.equal((yield* a.project("upload")).result, "uploaded");
+      const count = objects.size;
+      yield* b.project("download");
+      assert.equal(yield* fs.readFileString(b.report), original);
+      assert.equal((yield* a.project("upload")).result, "unchanged");
+      assert.equal(objects.size, count);
     }).pipe(Effect.provide(layer)),
+);
+
+it.effect("drains bounded uploads before failure and resumes only missing chunks", () =>
+  Effect.gen(function* () {
+    const { a, b, fs, objects, store } = yield* setup;
+    const path = yield* Path.Path;
+    yield* a.save;
+    yield* b.save;
+    for (let i = 0; i < 5; i++)
+      yield* fs.writeFileString(path.join(a.workspace.root, i + ".txt"), "file " + i);
+    const data = Buffer.alloc(8 * 1024 * 1024 + 1, 42);
+    yield* fs.writeFile(path.join(a.workspace.root, "2.bin"), data);
+    const put = store.put;
+    const attempts: string[] = [];
+    let active = 0;
+    let peak = 0;
+    store.put = async (key, data) => {
+      if (!key.includes("/文件/")) return put(key, data);
+      const attempt = attempts.push(key);
+      active++;
+      peak = Math.max(active, peak);
+      try {
+        if (attempt === 4) throw new OssStoreError({ code: "network" });
+        await put(key, data);
+      } finally {
+        active--;
+      }
+    };
+    assert.equal((yield* Effect.flip(a.project("upload"))).reason, "network");
+    assert.equal(peak, 4);
+    assert.equal(active, 0);
+    assert.equal(objects.size, 3);
+    assert.isTrue([...objects.keys()].every((key) => key.includes("/文件/")));
+    const result = yield* a.project("upload");
+    assert.equal(result.result, "uploaded");
+    assert.equal(attempts.length, 8);
+    assert.equal(new Set(attempts).size, 7);
+    assert.equal(active, 0);
+    yield* b.project("download", result.projectBindings![0]!.cloudId);
+    assert.isTrue(data.equals(yield* fs.readFile(path.join(b.workspace.root, "2.bin"))));
+  }).pipe(Effect.provide(layer)),
+);
+
+it.effect("rejects credential files and binds a verified first publish after a lost response", () =>
+  Effect.gen(function* () {
+    const { a, b, fs, faults, objects } = yield* setup;
+    yield* a.save;
+    yield* fs.writeFileString(a.report, config.recoveryKey);
+    assert.equal((yield* Effect.flip(a.project("upload"))).reason, "sensitive");
+    assert.equal(objects.size, 0);
+    yield* fs.writeFileString(a.report, "safe");
+    faults.timeout = true;
+    const first = yield* a.project("upload");
+    assert.equal(first.result, "uploaded");
+    assert.lengthOf(first.projectBindings!, 1);
+    const size = objects.size;
+    assert.equal((yield* a.project("upload")).result, "unchanged");
+    assert.equal(objects.size, size);
+    yield* b.run({ type: "save", config: { ...config, recoveryKey: "b".repeat(64) } });
+    assert.equal((yield* Effect.flip(b.project("upload"))).reason, "key");
+    assert.equal(objects.size, size);
+  }).pipe(Effect.provide(layer)),
 );
 
 it.effect("catches up a skipped busy thread and refuses divergent edits in either direction", () =>
@@ -437,7 +508,11 @@ it.effect("reports live progress and records the last error after an uncertain p
 
     a.messages.push(message(2));
     faults.timeout = true;
+    faults.beforePublish = async () => {
+      faults.offline = true;
+    };
     assert.equal((yield* Effect.flip(a.project("upload"))).reason, "timeout");
+    faults.offline = false;
     const failed = yield* a.run({ type: "status" });
     assert.equal(failed.projectBindings?.[0]?.lastError, "timeout");
     assert.equal((yield* a.project("upload")).result, "unchanged");

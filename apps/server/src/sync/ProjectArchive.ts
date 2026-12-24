@@ -2,7 +2,7 @@ import { IsoDateTime, NonNegativeInt, OssSyncError } from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { OssStoreError } from "./OssStore.ts";
-import { archiveCipher, sha, syncNote, type ArchiveStore } from "./SyncArchive.ts";
+import { archiveCipher, sha, syncNote, writeVerified, type ArchiveStore } from "./SyncArchive.ts";
 
 const idPattern = /^[a-f0-9]{32}$/;
 const digestPattern = /^[a-f0-9]{64}$/;
@@ -129,6 +129,16 @@ function validate(data: ProjectData) {
 export function projectArchive(store: ArchiveStore, recoveryKey: string) {
   const { id: hash, open, write } = archiveCipher(store, recoveryKey, "nexo-project-v2");
   const verified = new Set<string>();
+  const existing = new Set<string>();
+
+  async function indexObjects(id: string, title: string) {
+    try {
+      for (const key of await store.list(directory(id, title))) existing.add(key);
+    } catch (error) {
+      // Large archives can exceed the listing budget. Each put still checks its own key.
+      if (!isStoreError(error) || error.code !== "size") throw error;
+    }
+  }
 
   function object(id: string, title: string, path: string, digest: string) {
     if (
@@ -150,7 +160,9 @@ export function projectArchive(store: ArchiveStore, recoveryKey: string) {
     const digest = hash(data);
     const key = object(id, title, path, digest);
     if (!verified.has(key)) {
-      await write(key, data);
+      if (existing.has(key)) {
+        if (!(await open(key)).equals(data)) throw invalid();
+      } else await write(key, data);
       verified.add(key);
     }
     return digest;
@@ -164,13 +176,11 @@ export function projectArchive(store: ArchiveStore, recoveryKey: string) {
     const digest = sha(data);
     const key = object(id, title, "附件", digest);
     if (!plainVerified.has(key)) {
-      try {
-        await store.put(key, data);
-      } catch (error) {
-        if (!isStoreError(error) || error.code !== "conflict") throw error;
-        const existing = await store.get(key);
-        if (sha(existing) !== digest) throw invalid();
-      }
+      const verify = async () => {
+        if (sha(await store.get(key)) !== digest) throw invalid();
+      };
+      if (existing.has(key)) await verify();
+      else await writeVerified(store, key, data, verify);
       plainVerified.add(key);
     }
     return digest;
@@ -298,5 +308,15 @@ export function projectArchive(store: ArchiveStore, recoveryKey: string) {
     return published;
   }
 
-  return { list: () => list(), load, publish, put, get, hash, putAttachment, getAttachment };
+  return {
+    list: () => list(),
+    load,
+    publish,
+    put,
+    get,
+    hash,
+    putAttachment,
+    getAttachment,
+    indexObjects,
+  };
 }

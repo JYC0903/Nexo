@@ -120,8 +120,8 @@ describe("ProjectArchive", () => {
       },
       key,
     );
-    await expect(offline.publish(next, base.revision)).rejects.toMatchObject({ code: "timeout" });
-    const recovery = await archive.publish(next, base.revision);
+    const recovery = await offline.publish(next, base.revision);
+    expect(await archive.publish(next, base.revision)).toEqual(recovery);
     expect(await archive.load(id)).toEqual(recovery);
     expect(await archive.load(id, base.revision)).toEqual(base);
     await expect(archive.publish({ ...first, files: [] }, base.revision)).rejects.toMatchObject({
@@ -130,6 +130,34 @@ describe("ProjectArchive", () => {
     expect(objects.size).toBe(count + 1);
     for (const k of objects.keys()) if (k.endsWith(base.revision)) objects.delete(k);
     await expect(archive.load(id)).rejects.toMatchObject({ reason: "response" });
+  });
+
+  it("verifies interrupted writes and never trusts a listing or retries an uncertain write", async () => {
+    const { store, objects } = fixture();
+    let attempts = 0;
+    const interrupted = projectArchive(
+      {
+        ...store,
+        put: async (path, data) => {
+          attempts++;
+          await store.put(path, data);
+          throw new OssStoreError({ code: "network" });
+        },
+      },
+      key,
+    );
+    const path = "文件/" + document;
+    const digest = await interrupted.put(id, title, path, sample);
+    expect(await interrupted.get(id, title, path, digest)).toEqual(sample);
+    expect(await interrupted.putAttachment(id, title, sample)).toBe(sha(sample));
+    expect(attempts).toBe(2);
+    for (const k of objects.keys()) objects.set(k, Buffer.from("wrong bytes"));
+    const resumed = projectArchive(store, key);
+    await resumed.indexObjects(id, title);
+    await expect(resumed.put(id, title, path, sample)).rejects.toMatchObject({ reason: "key" });
+    await expect(resumed.putAttachment(id, title, sample)).rejects.toMatchObject({
+      reason: "response",
+    });
   });
 
   it("keeps simultaneous successors and signals a conflict even if both passed preflight", async () => {
