@@ -24,6 +24,7 @@ import { WS_METHODS } from "./rpc.ts";
 /** Incremental client enforcement; the server still authorizes every request. */
 export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.ossSync]: AuthSettingsWriteScope,
+  [WS_METHODS.subscribeOssSync]: AuthSettingsWriteScope,
   [WS_METHODS.codexWriterPreflight]: AuthOrchestrationOperateScope,
   [WS_METHODS.providerAuthRemoveMethod]: AuthProvidersManageScope,
   // An MCP sign-in stores a credential for the agent, as an account sign-in does.
@@ -132,8 +133,12 @@ export function clientRpcRequiredScopes(
   method: string,
   input: unknown,
 ): readonly AuthEnvironmentScope[] {
-  if (method === WS_METHODS.ossSync) {
+  if (method === WS_METHODS.ossSync || method === WS_METHODS.subscribeOssSync) {
     const scopes: AuthEnvironmentScope[] = [AuthSettingsWriteScope, AuthOrchestrationOperateScope];
+    if (method === WS_METHODS.subscribeOssSync) {
+      scopes.push(AuthFilesystemReadScope);
+      return scopes;
+    }
     if (input !== undefined) {
       const action = decodeSync(input);
       if (action.type === "projectProgress" || action.type === "projectRoots")

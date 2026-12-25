@@ -14,7 +14,7 @@ import { useEffect, useRef, useState } from "react";
 import { requestConfirmDialog } from "~/confirmDialog";
 import { useClientSettings } from "~/hooks/useSettings";
 import { useQuietThreadShells } from "~/state/entities";
-import { ossSync } from "~/state/ossSync";
+import { ossSync, useOssSyncLive } from "~/state/ossSync";
 import { formatDateTimeTimestamp } from "~/timestampFormat";
 
 import { Button } from "../ui/button";
@@ -154,8 +154,10 @@ export function OssSyncProjects({
     [],
   );
   const [cloud, setCloud] = useState<OssSyncSnapshot["cloudProjects"] | null>(null);
+  const live = useOssSyncLive(environmentId);
+  const backgroundSync = live.progress?.action === "sync";
   const fromCloud = cloud !== null;
-  const busy = pending !== null || batch?.running === true || cloudBusy;
+  const busy = pending !== null || batch?.running === true || cloudBusy || backgroundSync;
   const byId = new Map(bindings.map((link) => [link.projectId, link]));
   const changed = new Set<ProjectId>();
   for (const thread of useQuietThreadShells()) {

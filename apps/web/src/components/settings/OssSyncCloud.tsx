@@ -22,6 +22,7 @@ import { newProjectId } from "~/lib/utils";
 import { useServerConfigs } from "~/state/entities";
 import { projectEnvironment } from "~/state/projects";
 import { useEnvironmentScope } from "~/state/session";
+import { useOssSyncLive } from "~/state/ossSync";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { getEnvironmentBrowsePlatform } from "../CommandPalette.logic";
 import { Button } from "../ui/button";
@@ -108,7 +109,8 @@ export function OssSyncCloud({
     },
     [],
   );
-  const busy = pending !== null || current !== null;
+  const live = useOssSyncLive(environmentId);
+  const busy = pending !== null || current !== null || live.progress?.action === "sync";
 
   const links = new Map(bindings.map((link) => [link.cloudId, link.projectId]));
   const local = new Map(projects.map((project) => [project.id, project]));

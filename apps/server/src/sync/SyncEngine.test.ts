@@ -8,6 +8,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as SqlClient from "effect/sql/SqlClient";
+import * as Stream from "effect/Stream";
 import { manageMemory } from "../memory/MemoryStore.ts";
 import * as Sqlite from "../persistence/Sqlite.ts";
 import { OssStoreError } from "./OssStore.ts";
@@ -38,7 +39,12 @@ const setup = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const objects = new Map<string, Uint8Array>();
-  const faults = { timeout: false, offline: false, beforePublish: () => Promise.resolve() };
+  const faults = {
+    timeout: false,
+    offline: false,
+    beforePublish: () => Promise.resolve(),
+    beforeFilePut: () => Promise.resolve(),
+  };
   const store: ArchiveStore = {
     async get(key) {
       if (faults.offline) throw new OssStoreError({ code: "network" });
@@ -52,6 +58,7 @@ const setup = Effect.gen(function* () {
     },
     async put(key, data) {
       if (objects.has(key)) throw new OssStoreError({ code: "conflict" });
+      if (key.includes("/文件/")) await faults.beforeFilePut();
       objects.set(key, data);
       if (key.includes("/index/") || key.includes("/项目配置/")) {
         await faults.beforePublish();
@@ -570,6 +577,10 @@ it.effect("reports live progress and records the last error after an uncertain p
     const complete = yield* a.run({ type: "projectProgress" });
     assert.isUndefined(complete.progress);
     assert.equal(complete.projectBindings?.[0]?.threads, 1);
+    assert.equal(complete.lastResult?.result, "uploaded");
+    assert.equal(complete.lastResult?.projectId, first.projectId);
+    assert.equal(complete.lastResult?.direction, "upload");
+    assert.equal(complete.lastResult?.title, "Shared");
     const after = objects.size;
     assert.isAbove(after, before);
 
@@ -585,6 +596,55 @@ it.effect("reports live progress and records the last error after an uncertain p
     assert.equal((yield* a.project("upload")).result, "unchanged");
     assert.isNull((yield* a.run({ type: "status" })).projectBindings?.[0]?.lastError);
   }).pipe(Effect.provide(layer)),
+);
+
+it.effect(
+  "reports byte progress and keeps the upload running after its request is interrupted",
+  () =>
+    Effect.gen(function* () {
+      const { a, faults, fs } = yield* setup;
+      yield* a.save;
+      yield* fs.writeFileString(a.report, "hello world");
+      const preview = (yield* a.preview("upload")).projectPreview!;
+      const target = {
+        ...a.projectTarget,
+        direction: "upload" as const,
+        previewId: preview.previewId,
+      };
+      const fileStarted = Promise.withResolvers<void>();
+      const fileRelease = Promise.withResolvers<void>();
+      faults.beforeFilePut = () => {
+        fileStarted.resolve();
+        return fileRelease.promise;
+      };
+      const running = yield* Effect.forkChild(a.run({ type: "projectSync", target }));
+      yield* Effect.promise(() => fileStarted.promise);
+      const during = yield* a.run({ type: "projectProgress" });
+      assert.equal(during.progress?.phase, "upload");
+      assert.equal(during.progress?.totalBytes, 11);
+      assert.equal(during.progress?.action, "sync");
+      const started = Promise.withResolvers<void>();
+      const release = Promise.withResolvers<void>();
+      faults.beforePublish = () => {
+        started.resolve();
+        return release.promise;
+      };
+      fileRelease.resolve();
+      yield* Effect.promise(() => started.promise);
+      yield* Fiber.interrupt(running);
+      release.resolve();
+      const finished = yield* a.stream.pipe(
+        Stream.filter((live) => live.progress === null && live.lastResult?.result === "uploaded"),
+        Stream.take(1),
+        Stream.runHead,
+        Effect.timeout("5 seconds"),
+      );
+      assert.isTrue(Option.isSome(finished));
+      const final = yield* a.run({ type: "projectProgress" });
+      assert.equal(final.lastResult?.result, "uploaded");
+      assert.equal(final.projectBindings?.[0]?.threads, 0);
+      assert.equal(final.projectBindings?.[0]?.files, 1);
+    }).pipe(Effect.provide(layer)),
 );
 
 it.effect(

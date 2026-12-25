@@ -1,4 +1,3 @@
-import { useAtomValue } from "@effect/atom-react";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import type {
   EnvironmentId,
@@ -11,11 +10,11 @@ import { useEffect, useRef, useState } from "react";
 
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { useProjects } from "~/state/entities";
-import { ossSync, useOssSyncEnvironment } from "~/state/ossSync";
+import { ossSync, useOssSyncEnvironment, useOssSyncLive } from "~/state/ossSync";
 import { useAtomCommand } from "~/state/use-atom-command";
 
 import { Button } from "../ui/button";
-import { syncFailure, syncMessage } from "./OssSync.logic";
+import { syncFailure, syncMessage, syncPhaseLabel, syncProgressSummary } from "./OssSync.logic";
 import { OssSyncConnection } from "./OssSyncConnection";
 import { OssSyncProjects } from "./OssSyncProjects";
 import { SettingsPageContainer, SettingsSection } from "./settingsLayout";
@@ -101,36 +100,8 @@ function OssSyncPanel({ environmentId }: { environmentId: EnvironmentId }) {
     };
   }, [run]);
 
-  const canReadProgress = useAtomValue(
-    ossSync.permissionAtom(environmentId, { type: "projectProgress" }),
-  );
-  const transferring = pending === "projectSync" || pending === "projectPreview";
-  const track =
-    canReadProgress && !editing && !!snapshot?.config && (transferring || !!snapshot.progress);
-  const readProgress = useStableCallback(async (signal: AbortSignal) => {
-    const ticket = request.current;
-    const result = await command({ environmentId, input: { type: "projectProgress" } }, { signal });
-    if (signal.aborted || ticket !== request.current || result._tag === "Failure") return false;
-    setSnapshot(result.value);
-    return !!result.value.progress;
-  });
-
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- observe the server's transfer without replacing or cancelling the upload request.
-  useEffect(() => {
-    if (!track) return;
-    const controller = new AbortController();
-    let timer: ReturnType<typeof setTimeout>;
-    async function poll() {
-      const active =
-        document.visibilityState !== "hidden" && (await readProgress(controller.signal));
-      if (!controller.signal.aborted) timer = setTimeout(poll, transferring || active ? 700 : 8000);
-    }
-    timer = setTimeout(poll, transferring ? 350 : 1200);
-    return () => {
-      clearTimeout(timer);
-      controller.abort();
-    };
-  }, [track, transferring, readProgress]);
+  const live = useOssSyncLive(environmentId);
+  const progress = live.progress ?? snapshot?.progress;
 
   const feedback = notice ? (
     <p
@@ -176,11 +147,11 @@ function OssSyncPanel({ environmentId }: { environmentId: EnvironmentId }) {
         run={run}
       />
       {feedback}
-      {snapshot.progress && !editing && (
+      {progress && !editing && (
         <ProjectProgress
-          key={snapshot.progress.projectId}
-          value={snapshot.progress}
-          title={projects.find((p) => p.id === snapshot.progress?.projectId)?.title}
+          key={progress.projectId}
+          value={progress}
+          title={progress.title ?? projects.find((p) => p.id === progress.projectId)?.title}
         />
       )}
       {snapshot.config && !editing && snapshot.projectBindings ? (
@@ -205,14 +176,10 @@ function ProjectProgress({
   title: string | undefined;
 }) {
   const gt = useGT();
-  const phases = {
-    scan: gt`Checking local and cloud data…`,
-    threads: gt`Syncing conversations…`,
-    upload: gt`Uploading files…`,
-    download: gt`Downloading files…`,
-    publish: gt`Saving sync changes…`,
-  };
-  const phase = phases[value.phase];
+  const phase = syncPhaseLabel(value.phase, gt);
+  const summary = syncProgressSummary(value);
+  const transferring =
+    (value.phase === "upload" || value.phase === "download") && (value.totalBytes ?? 0) > 0;
   return (
     <div className="sticky top-0 z-10 space-y-2 rounded-lg border border-border bg-background px-4 py-3 text-sm shadow-sm">
       <div className="flex flex-wrap items-baseline justify-between gap-2" role="status">
@@ -220,19 +187,24 @@ function ProjectProgress({
           {title && <>{title} · </>}
           {phase}
         </span>
-        {value.total > 0 && (
-          <span className="text-xs text-muted-foreground tabular-nums">
-            {value.current} / {value.total}
-          </span>
-        )}
+        {summary && <span className="text-xs text-muted-foreground tabular-nums">{summary}</span>}
       </div>
-      {value.total > 0 && (
+      {transferring ? (
         <progress
           className="block h-1 w-full accent-primary"
           aria-label={phase}
-          value={value.current}
-          max={value.total}
+          value={value.bytes ?? 0}
+          max={value.totalBytes}
         />
+      ) : (
+        value.total > 0 && (
+          <progress
+            className="block h-1 w-full accent-primary"
+            aria-label={phase}
+            value={value.current}
+            max={value.total}
+          />
+        )
       )}
       {value.item && (
         <p className="text-xs wrap-anywhere text-muted-foreground" dir="auto">

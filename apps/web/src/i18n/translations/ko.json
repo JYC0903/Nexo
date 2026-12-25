@@ -22548,5 +22548,10 @@
   "f8c9f7c9682a41db": ["선택한 프로젝트 업로드 (", ["count"], ")"],
   "7c5f09ea9443de9a": "Fetch cloud changes",
   "ac51e5f021c34832": "Git repository: conversations, memories and attachments only",
-  "2a4b7caf8cbd9bfd": "Non-Git project: also syncs eligible files"
+  "2a4b7caf8cbd9bfd": "Non-Git project: also syncs eligible files",
+  "4125a3ad55d1b013": "가져오는 중",
+  "6e52db52b1df232f": "업로드 중",
+  "e804a2b6347c3163": "업로드 완료",
+  "208832a1839d98c9": "가져오기 실패",
+  "286b9f8b1178406b": "가져오기 완료"
 }

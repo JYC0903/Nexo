@@ -1,7 +1,12 @@
-import type { OssProjectTarget, OssSyncInput, OssSyncSnapshot } from "@t3tools/contracts";
+import type {
+  OssProjectProgress,
+  OssProjectTarget,
+  OssSyncInput,
+  OssSyncSnapshot,
+} from "@t3tools/contracts";
 import type { useGT } from "gt-react";
 import { requestConfirmDialog } from "~/confirmDialog";
-import { formatFixed } from "~/lib/formatBytes";
+import { formatBytes, formatFixed } from "~/lib/formatBytes";
 
 function projectSize(bytes: number) {
   if (bytes >= 1024 ** 3) return `${formatFixed(bytes / 1024 ** 3, 2)} GiB`;
@@ -95,3 +100,36 @@ export type RunOssSync = (
   input: OssSyncInput,
   onItemError?: (message: string, reason?: string | null) => void,
 ) => Promise<OssSyncSnapshot | null>;
+
+export function syncPhaseLabel(phase: OssProjectProgress["phase"], gt: ReturnType<typeof useGT>) {
+  switch (phase) {
+    case "scan":
+      return gt`Checking local and cloud data…`;
+    case "threads":
+      return gt`Syncing conversations…`;
+    case "upload":
+      return gt`Uploading files…`;
+    case "download":
+      return gt`Downloading files…`;
+    case "publish":
+      return gt`Saving sync changes…`;
+  }
+}
+
+/** Byte progress and speed while files transfer, otherwise the item counter. */
+export function syncProgressSummary(progress: OssProjectProgress): string | null {
+  const transferring =
+    (progress.phase === "upload" || progress.phase === "download") &&
+    (progress.totalBytes ?? 0) > 0;
+  if (transferring) {
+    const bytes = progress.bytes ?? 0;
+    const total = progress.totalBytes ?? 0;
+    const percent = Math.floor(Math.min(1, bytes / total) * 100);
+    const parts = [`${percent}%`, `${formatBytes(bytes)} / ${formatBytes(total)}`];
+    if (progress.bytesPerSecond && progress.bytesPerSecond > 0) {
+      parts.push(`${formatBytes(progress.bytesPerSecond)}/s`);
+    }
+    return parts.join(" · ");
+  }
+  return progress.total > 0 ? `${progress.current} / ${progress.total}` : null;
+}

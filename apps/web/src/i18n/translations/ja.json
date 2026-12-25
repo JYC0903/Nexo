@@ -22740,5 +22740,10 @@
   "f8c9f7c9682a41db": ["選択したプロジェクトをアップロード（", ["count"], "）"],
   "7c5f09ea9443de9a": "Fetch cloud changes",
   "ac51e5f021c34832": "Git repository: conversations, memories and attachments only",
-  "2a4b7caf8cbd9bfd": "Non-Git project: also syncs eligible files"
+  "2a4b7caf8cbd9bfd": "Non-Git project: also syncs eligible files",
+  "4125a3ad55d1b013": "取得中",
+  "6e52db52b1df232f": "アップロード中",
+  "e804a2b6347c3163": "アップロード完了",
+  "208832a1839d98c9": "取得に失敗",
+  "286b9f8b1178406b": "取得完了"
 }

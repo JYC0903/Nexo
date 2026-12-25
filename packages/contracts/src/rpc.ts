@@ -142,7 +142,13 @@ import {
   CodexWriterPreflightInput,
   CodexWriterPreflightResult,
 } from "./agentSessions.ts";
-import { OssSyncInput, OssSyncSnapshot, OssSyncError } from "./ossSync.ts";
+import {
+  OssSyncError,
+  OssSyncInput,
+  OssSyncLive,
+  OssSyncSnapshot,
+  OssSyncSubscribeInput,
+} from "./ossSync.ts";
 import { MemoryError, MemoryInput, MemorySnapshot } from "./memory.ts";
 import {
   AssetAccessError,
@@ -558,6 +564,7 @@ export const WS_METHODS = {
   agentSessionsImport: "agentSessions.import",
   codexWriterPreflight: "codex.writerPreflight",
   ossSync: "nexo.ossSync",
+  subscribeOssSync: "nexo.subscribeOssSync",
   memoryManage: "memory.manage",
   assetsCreateUrl: "assets.createUrl",
   assetsPersistChatAttachments: "assets.persistChatAttachments",
@@ -1946,6 +1953,13 @@ const WsOssSyncRpc = Rpc.make(WS_METHODS.ossSync, {
   error: Schema.Union([OssSyncError, EnvironmentAuthorizationError]),
 });
 
+const WsSubscribeOssSyncRpc = Rpc.make(WS_METHODS.subscribeOssSync, {
+  payload: OssSyncSubscribeInput,
+  success: OssSyncLive,
+  error: Schema.Union([OssSyncError, EnvironmentAuthorizationError]),
+  stream: true,
+});
+
 const WsMemoryManageRpc = Rpc.make(WS_METHODS.memoryManage, {
   payload: MemoryInput,
   success: MemorySnapshot,
@@ -2931,6 +2945,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsAgentSessionsImportRpc,
   WsCodexWriterPreflightRpc,
   WsOssSyncRpc,
+  WsSubscribeOssSyncRpc,
   WsMemoryManageRpc,
   WsAssetsCreateUrlRpc,
   WsAssetsPersistChatAttachmentsRpc,

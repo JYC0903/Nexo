@@ -1,6 +1,14 @@
 import { useAtomValue } from "@effect/atom-react";
-import { createEnvironmentRpcCommand } from "@t3tools/client-runtime/state/runtime";
-import { type EnvironmentId, type ProjectId, WS_METHODS } from "@t3tools/contracts";
+import {
+  createEnvironmentRpcCommand,
+  createEnvironmentRpcSubscriptionAtomFamily,
+} from "@t3tools/client-runtime/state/runtime";
+import {
+  type EnvironmentId,
+  type OssSyncLive,
+  type ProjectId,
+  WS_METHODS,
+} from "@t3tools/contracts";
 import { normalizeProjectPathForComparison } from "@t3tools/shared/path";
 import * as Effect from "effect/Effect";
 import { AsyncResult, Atom } from "effect/reactivity";
@@ -24,6 +32,25 @@ export const ossSync = createEnvironmentRpcCommand(connectionAtomRuntime, {
       }
     }),
 });
+
+const ossSyncLive = createEnvironmentRpcSubscriptionAtomFamily(connectionAtomRuntime, {
+  label: "environment-data:oss-sync-live",
+  tag: WS_METHODS.subscribeOssSync,
+});
+
+const EMPTY_LIVE: OssSyncLive = { progress: null, lastResult: null };
+const EMPTY_LIVE_ATOM = Atom.make(AsyncResult.initial<OssSyncLive, never>(false)).pipe(
+  Atom.withLabel("oss-sync:live-empty"),
+);
+
+/** Background transfer progress and the last finished task for this machine. */
+export function useOssSyncLive(environmentId: EnvironmentId | null): OssSyncLive {
+  const allowed = useAtomValue(ossSync.permissionAtom(environmentId, { type: "projectProgress" }));
+  const result = useAtomValue(
+    environmentId && allowed ? ossSyncLive({ environmentId, input: {} }) : EMPTY_LIVE_ATOM,
+  );
+  return AsyncResult.isSuccess(result) ? result.value : EMPTY_LIVE;
+}
 
 /** Never send storage credentials to a remote machine selected in another settings section. */
 export function useOssSyncEnvironment() {

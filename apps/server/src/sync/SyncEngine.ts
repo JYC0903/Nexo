@@ -4,11 +4,18 @@ import {
   type OssSyncConfig,
   type OssSyncError,
   type OssSyncInput,
+  type OssSyncLive,
   type OssSyncSnapshot,
+  type OssSyncTaskResult,
   type ProjectId,
 } from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as PubSub from "effect/PubSub";
+import * as Queue from "effect/Queue";
 import * as Semaphore from "effect/Semaphore";
+import * as Stream from "effect/Stream";
 
 import type { ServerSecretStore } from "../auth/ServerSecretStore.ts";
 import { isSensitiveMemory } from "../memory/memoryText.ts";
@@ -24,6 +31,8 @@ import {
   type ProjectLink,
   type SyncState,
 } from "./SyncStore.ts";
+
+const SPEED_WINDOW_MS = 8000;
 
 function withProject(state: SyncState, link: ProjectLink): SyncState {
   const existing = state.projects.find((p) => p.projectId === link.projectId);
@@ -83,6 +92,15 @@ function connect(config: OssSyncConfig, state: SyncState | undefined) {
   };
 }
 
+type ActiveTask = {
+  progress: OssProjectProgress;
+  title: string;
+  direction: "upload" | "download";
+  action: "preview" | "sync";
+  samples: Array<{ at: number; bytes: number }>;
+  lastTransferred: number | undefined;
+};
+
 export const makeEngine = Effect.fn("OssSync.make")(function* (
   deps: ProjectDeps & {
     secrets: Pick<ServerSecretStore["Service"], "get" | "set" | "remove">;
@@ -90,23 +108,47 @@ export const makeEngine = Effect.fn("OssSync.make")(function* (
   },
 ) {
   const lock = yield* Semaphore.make(1);
+  const changes = yield* PubSub.unbounded<OssSyncLive>();
   const load = Effect.fn("OssSync.load")(function* () {
     return yield* loadState(deps.sql, deps.secrets);
   });
   const persist = (state: SyncState) => saveState(deps.sql, deps.secrets, state);
-  let active: { status: OssSyncSnapshot; progress: OssProjectProgress } | undefined;
+  let active: ActiveTask | undefined;
+  let lastResult: OssSyncTaskResult | null = null;
+  const live = (): OssSyncLive => ({ progress: active?.progress ?? null, lastResult });
+  const publish = () => {
+    PubSub.publishUnsafe(changes, live());
+  };
+
   const project = Effect.fn("OssSync.runProject")(function* (
     state: SyncState,
     target: OssProjectTarget,
     action: "projectPreview" | "projectSync",
   ) {
     const { projectId } = target;
+    if (active) return yield* fail("busy");
     const bound = state.projects.find((p) => p.projectId === projectId);
-    const task: NonNullable<typeof active> = {
-      status: snapshot(state),
-      progress: { projectId, phase: "scan", current: 0, total: 0, item: "" },
+    const projects = yield* deps.projects;
+    const title = projects.find((p) => p.id === projectId)?.title ?? "";
+    const task: ActiveTask = {
+      progress: {
+        projectId,
+        phase: "scan",
+        current: 0,
+        total: 0,
+        item: "",
+        title,
+        direction: target.direction,
+        action: action === "projectPreview" ? "preview" : "sync",
+      },
+      title,
+      direction: target.direction,
+      action: action === "projectPreview" ? "preview" : "sync",
+      samples: [],
+      lastTransferred: undefined,
     };
     active = task;
+    publish();
     const credentials = [
       state.config.accessKeyId,
       state.config.accessKeySecret,
@@ -121,19 +163,61 @@ export const makeEngine = Effect.fn("OssSync.make")(function* (
         previous &&
         previous !== item &&
         (phase === "threads" || phase === "upload" || phase === "download");
+      const nextRecent = completed
+        ? [previous, ...recent.filter((name) => name !== previous)].slice(0, 12)
+        : recent;
+      let bytesPerSecond: number | undefined;
+      if ((value.phase === "upload" || value.phase === "download") && value.bytes !== undefined) {
+        const now = performance.now();
+        const transferred = value.transferredBytes ?? value.bytes;
+        // A new file resets the counter; restart the speed window so the rate does not go negative.
+        if (transferred < (task.lastTransferred ?? 0)) task.samples.length = 0;
+        task.lastTransferred = transferred;
+        task.samples.push({ at: now, bytes: transferred });
+        while (task.samples.length && now - task.samples[0]!.at > SPEED_WINDOW_MS) {
+          task.samples.shift();
+        }
+        const first = task.samples[0]!;
+        const elapsed = (now - first.at) / 1000;
+        if (task.samples.length >= 2 && elapsed > 0.05) {
+          bytesPerSecond = Math.max(0, Math.round((transferred - first.bytes) / elapsed));
+        }
+      } else {
+        task.samples.length = 0;
+        task.lastTransferred = undefined;
+      }
       task.progress = {
         ...value,
         item,
-        recent: completed
-          ? [previous, ...recent.filter((name) => name !== previous)].slice(0, 12)
-          : recent,
+        title: task.title,
+        direction: task.direction,
+        action: task.action,
+        recent: nextRecent,
+        ...(bytesPerSecond !== undefined ? { bytesPerSecond } : {}),
       };
+      publish();
     };
-    return yield* Effect.gen(function* () {
+    const work = Effect.gen(function* () {
       const data = yield* syncProject(deps, state, target, action === "projectPreview", report);
       const next = data.link ? withProject(state, data.link) : state;
       if (data.link) yield* persist(next);
-      return { ...snapshot(next), projectPreview: data.projectPreview, result: data.result };
+      if (action === "projectSync") {
+        lastResult = {
+          projectId,
+          title: data.link?.title ?? title,
+          direction: target.direction,
+          result: data.result === "ok" ? "unchanged" : data.result,
+          finishedAt: DateTime.formatIso(yield* DateTime.now),
+        };
+        publish();
+      }
+      const result: OssSyncSnapshot = {
+        ...snapshot(next),
+        projectPreview: data.projectPreview,
+        result: data.result,
+        lastResult,
+      };
+      return action === "projectSync" ? { ...result, lastResult } : result;
     }).pipe(
       Effect.tapError((error) => {
         if (!bound || action === "projectPreview") return Effect.void;
@@ -141,13 +225,30 @@ export const makeEngine = Effect.fn("OssSync.make")(function* (
           Effect.ignore,
         );
       }),
+      Effect.tapError((error) =>
+        Effect.sync(() => {
+          if (action !== "projectSync") return;
+          lastResult = {
+            projectId,
+            title,
+            direction: target.direction,
+            result: "failed",
+            reason: failure(error).reason,
+            finishedAt: DateTime.formatIso(DateTime.nowUnsafe()),
+          };
+          publish();
+        }),
+      ),
       Effect.ensuring(
         Effect.sync(() => {
           active = undefined;
+          publish();
         }),
       ),
     );
+    return yield* work.pipe(Effect.mapError(failure));
   });
+
   const execute = Effect.fn("OssSync.execute")(function* (input: OssSyncInput) {
     if (input.type === "projectRoots") {
       return {
@@ -157,10 +258,11 @@ export const makeEngine = Effect.fn("OssSync.make")(function* (
       };
     }
     if (input.type === "projectProgress" || input.type === "status") {
-      if (!active) return snapshot(yield* load());
+      const state = yield* load();
+      const base: OssSyncSnapshot = { ...snapshot(state), lastResult };
       return input.type === "projectProgress"
-        ? { ...active.status, progress: active.progress }
-        : active.status;
+        ? { ...base, ...(active ? { progress: active.progress } : {}) }
+        : base;
     }
     if (input.type === "clear") {
       yield* clearState(deps.sql, deps.secrets);
@@ -222,13 +324,46 @@ export const makeEngine = Effect.fn("OssSync.make")(function* (
     }
     return snapshot(state);
   });
+
   const run = (input: OssSyncInput): Effect.Effect<OssSyncSnapshot, OssSyncError> => {
     const action = execute(input).pipe(Effect.mapError(failure));
-    return input.type === "projectRoots" ||
+    if (
+      input.type === "projectRoots" ||
       input.type === "projectProgress" ||
       input.type === "status"
-      ? action
-      : lock.withPermits(1)(action);
+    )
+      return action;
+    if (input.type === "projectSync") {
+      // The transfer outlives the request so leaving Settings or losing the socket does not
+      // cancel an upload. Progress and the final outcome arrive through the live stream.
+      return Effect.gen(function* () {
+        const deferred = yield* Deferred.make<OssSyncSnapshot, OssSyncError>();
+        const effect = lock
+          .withPermits(1)(execute(input))
+          .pipe(
+            Effect.mapError(failure),
+            Effect.exit,
+            Effect.flatMap((exit) => Deferred.done(deferred, exit)),
+          );
+        yield* effect.pipe(Effect.forkDetach({ startImmediately: true }));
+        return yield* Deferred.await(deferred);
+      });
+    }
+    return lock.withPermits(1)(action);
   };
-  return { run };
+
+  const stream: Stream.Stream<OssSyncLive> = Stream.callback<OssSyncLive>(
+    (mailbox) =>
+      Effect.gen(function* () {
+        const subscription = yield* PubSub.subscribe(changes);
+        Queue.offerUnsafe(mailbox, live());
+        yield* Stream.fromSubscription(subscription).pipe(
+          Stream.runForEach((value) => Effect.sync(() => Queue.offerUnsafe(mailbox, value))),
+          Effect.forkScoped,
+        );
+      }),
+    { bufferSize: 1, strategy: "sliding" },
+  );
+
+  return { run, stream };
 });

@@ -46,8 +46,31 @@ export const OssProjectProgress = Schema.Struct({
   total: NonNegativeInt,
   item: Schema.String,
   recent: Schema.optionalKey(Schema.Array(Schema.String).check(Schema.isMaxLength(12))),
+  title: Schema.optionalKey(Schema.String),
+  direction: Schema.optionalKey(Schema.Literals(["upload", "download"])),
+  action: Schema.optionalKey(Schema.Literals(["preview", "sync"])),
+  bytes: Schema.optionalKey(NonNegativeInt),
+  transferredBytes: Schema.optionalKey(NonNegativeInt),
+  totalBytes: Schema.optionalKey(NonNegativeInt),
+  bytesPerSecond: Schema.optionalKey(NonNegativeInt),
 });
 export type OssProjectProgress = typeof OssProjectProgress.Type;
+export const OssSyncTaskResult = Schema.Struct({
+  projectId: ProjectId,
+  title: Schema.String,
+  direction: Schema.Literals(["upload", "download"]),
+  result: Schema.Literals(["uploaded", "downloaded", "unchanged", "failed"]),
+  reason: Schema.optionalKey(Schema.String),
+  finishedAt: Schema.String,
+});
+export type OssSyncTaskResult = typeof OssSyncTaskResult.Type;
+export const OssSyncLive = Schema.Struct({
+  progress: Schema.NullOr(OssProjectProgress),
+  lastResult: Schema.NullOr(OssSyncTaskResult),
+});
+export type OssSyncLive = typeof OssSyncLive.Type;
+export const OssSyncSubscribeInput = Schema.Struct({});
+export type OssSyncSubscribeInput = typeof OssSyncSubscribeInput.Type;
 export const OssSyncInput = Schema.Union([
   Schema.Struct({ type: Schema.Literal("projectRoots") }),
   Schema.Struct({ type: Schema.Literal("projectList") }),
@@ -72,6 +95,7 @@ export const OssSyncSnapshot = Schema.Struct({
     ),
   ),
   progress: Schema.optionalKey(OssProjectProgress),
+  lastResult: Schema.optionalKey(Schema.NullOr(OssSyncTaskResult)),
   projectBindings: Schema.optionalKey(Schema.Array(OssProjectBinding)),
   cloudProjects: Schema.optionalKey(
     Schema.Array(

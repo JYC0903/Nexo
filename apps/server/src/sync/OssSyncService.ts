@@ -1,10 +1,16 @@
-import { type OssSyncError, type OssSyncInput, type OssSyncSnapshot } from "@t3tools/contracts";
+import {
+  type OssSyncError,
+  type OssSyncInput,
+  type OssSyncLive,
+  type OssSyncSnapshot,
+} from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as NodeOS from "node:os";
 import * as Layer from "effect/Layer";
 import * as SqlClient from "effect/sql/SqlClient";
+import type * as Stream from "effect/Stream";
 import { ServerSecretStore } from "../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../config.ts";
 import { ProjectService } from "../project/ProjectService.ts";
@@ -16,6 +22,7 @@ export class OssSyncService extends Context.Service<
   OssSyncService,
   {
     readonly run: (input: OssSyncInput) => Effect.Effect<OssSyncSnapshot, OssSyncError>;
+    readonly stream: Stream.Stream<OssSyncLive>;
   }
 >()("t3/sync/OssSyncService") {}
 
@@ -41,6 +48,6 @@ export const layer = Layer.effect(
       device: NodeOS.hostname().trim().slice(0, 128) || "unknown",
       attachmentsDir: config.attachmentsDir,
     });
-    return OssSyncService.of({ run: engine.run });
+    return OssSyncService.of({ run: engine.run, stream: engine.stream });
   }),
 );

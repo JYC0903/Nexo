@@ -594,6 +594,27 @@ it.each([390, 1280])(
   },
 );
 
+it("shows byte progress, percentage and transfer speed while files transfer", async () => {
+  const progress = {
+    projectId,
+    phase: "upload" as const,
+    current: 1,
+    total: 2,
+    item: "report.md",
+    bytes: 5 * 1024 * 1024,
+    totalBytes: 10 * 1024 * 1024,
+    bytesPerSecond: 1024 * 1024,
+  };
+  using _rpc = vi
+    .spyOn(ossSync, "run")
+    .mockReturnValue(success({ projectBindings: [projectBinding], progress }));
+  await using screen = await render(settings());
+  await expect.element(screen.getByText(/50% · 5\.00 MB \/ 10\.0 MB · 1\.00 MB\/s/)).toBeVisible();
+  const bar = screen.container.querySelector("progress");
+  expect(bar?.getAttribute("value")).toBe(String(5 * 1024 * 1024));
+  expect(bar?.getAttribute("max")).toBe(String(10 * 1024 * 1024));
+});
+
 it("shows progress reported by the server", async () => {
   const progress = {
     projectId,

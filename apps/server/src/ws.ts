@@ -4648,6 +4648,7 @@ const layerWsRpc = (
             agentSessionImporter.importRecentAgentThreads(input),
           [WS_METHODS.codexWriterPreflight]: (input) => codexWriterPreflight.check(input),
           [WS_METHODS.ossSync]: (input) => ossSync.run(input),
+          [WS_METHODS.subscribeOssSync]: () => ossSync.stream,
           [WS_METHODS.memoryManage]: (input) =>
             manageMemoryWithPreview(sql, projectService, threadManagement, input),
           [WS_METHODS.assetsCreateUrl]:

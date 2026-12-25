@@ -46,17 +46,69 @@ export function projectTransfer(
   report?: (progress: OssProjectProgress) => void,
   projectId?: ProjectId,
   attachmentsDir = "",
+  direction: "upload" | "download" = "upload",
 ) {
+  // Transfer bytes are counted at the storage boundary so progress and speed cover
+  // encrypted objects and attachment chunks alike.
+  const meter = { bytes: 0, transferred: 0, totalBytes: 0, counting: false };
+  let last:
+    | { phase: OssProjectProgress["phase"]; current: number; total: number; item: string }
+    | undefined;
+  let lastEmit = 0;
+  function emit() {
+    if (!projectId || !last) return;
+    lastEmit = performance.now();
+    const extra =
+      meter.counting && (last.phase === "upload" || last.phase === "download")
+        ? { bytes: meter.bytes, transferredBytes: meter.transferred, totalBytes: meter.totalBytes }
+        : {};
+    report?.({
+      projectId,
+      phase: last.phase,
+      current: last.current,
+      total: last.total,
+      item: last.item,
+      ...extra,
+    });
+  }
   function progress(
     phase: OssProjectProgress["phase"],
     current: number,
     total: number,
     item: string,
   ) {
-    if (projectId) report?.({ projectId, phase, current, total, item });
+    last = { phase, current, total, item };
+    emit();
   }
-  const get = (path: string, hash: string) => archive.get(id, title, path, hash);
-  const put = (path: string, bytes: Uint8Array) => archive.put(id, title, path, bytes);
+  function resetTransfer(totalBytes: number) {
+    meter.bytes = 0;
+    meter.transferred = 0;
+    meter.totalBytes = totalBytes;
+    meter.counting = true;
+  }
+  function extendTransfer(extraBytes: number) {
+    meter.totalBytes += extraBytes;
+  }
+  function countBytes(bytes: number, transferred = bytes) {
+    if (!meter.counting) return;
+    meter.bytes += bytes;
+    meter.transferred += transferred;
+    if (meter.totalBytes < meter.bytes) meter.totalBytes = meter.bytes;
+    if (performance.now() - lastEmit >= 150) emit();
+  }
+  function stopTransfer() {
+    meter.counting = false;
+  }
+  const get = async (path: string, hash: string) => {
+    const bytes = await archive.get(id, title, path, hash);
+    if (direction === "download") countBytes(bytes.byteLength);
+    return bytes;
+  };
+  const put = async (path: string, bytes: Uint8Array) => {
+    const digest = await archive.put(id, title, path, bytes);
+    if (direction === "upload") countBytes(bytes.byteLength);
+    return digest;
+  };
   async function notes(hash: string) {
     const result = decodeNotes((await get(memoryPath, hash)).toString());
     if (Option.isNone(result) || result.value.some((note) => note.scope !== "project")) throw bad();
@@ -132,6 +184,16 @@ export function projectTransfer(
     const indexes = new Map(result.map((blob, index) => [blob.id, index]));
     const known = new Map(result.map((blob) => [blob.id, blob]));
     const entries = attachmentEntries(messages);
+    if (direction === "upload") {
+      let total = 0;
+      for (const attachment of entries) {
+        const knownBlob = known.get(attachment.id);
+        if (knownBlob && knownBlob.size === attachment.sizeBytes) continue;
+        total += attachment.sizeBytes;
+      }
+      if (meter.counting) extendTransfer(total);
+      else resetTransfer(total);
+    }
     for (const [index, attachment] of entries.entries()) {
       progress("upload", index + 1, entries.length, attachment.name);
       const knownBlob = known.get(attachment.id);
@@ -164,6 +226,7 @@ export function projectTransfer(
           total += offset;
           whole.update(chunk);
           chunks.push(await archive.putAttachment(id, title, chunk));
+          if (direction === "upload") countBytes(offset);
           if (offset < buffer.length) break;
         }
         const after = await handle.stat();
@@ -182,6 +245,7 @@ export function projectTransfer(
         result[existing] = blob;
       }
       known.set(attachment.id, blob);
+      emit();
     }
     return result;
   }
@@ -196,6 +260,11 @@ export function projectTransfer(
       for (const attachment of message.attachments ?? [])
         if (!byId.has(attachment.id)) byId.set(attachment.id, attachment);
     let written = 0;
+    if (direction === "download") {
+      const total = blobs.reduce((sum, blob) => sum + blob.size, 0);
+      if (meter.counting) extendTransfer(total);
+      else resetTransfer(total);
+    }
     for (const [index, blob] of blobs.entries()) {
       const attachment = byId.get(blob.id);
       if (!attachment || !attachmentsDir) continue;
@@ -222,6 +291,7 @@ export function projectTransfer(
         for (const hash of blob.chunks) {
           const bytes = await archive.getAttachment(id, title, hash);
           if (bytes.length !== Math.min(remaining, 8 * 1024 * 1024)) throw bad();
+          if (direction === "download") countBytes(bytes.length);
           remaining -= bytes.length;
           whole.update(bytes);
           await handle.writeFile(bytes);
@@ -241,6 +311,7 @@ export function projectTransfer(
         throw error;
       }
       written++;
+      emit();
     }
     return written;
   }
@@ -399,6 +470,7 @@ export function projectTransfer(
       }
       if (uploads.length > 1 || uploads.some((entry) => entry.size > 8 * 1024 * 1024))
         await archive.indexObjects(id, title);
+      resetTransfer(uploads.reduce((sum, entry) => sum + entry.size, 0));
       for (const [index, entry] of uploads.entries()) {
         progress("upload", index + 1, uploads.length, entry.path);
         const hash = NodeCrypto.createHash("sha256");
@@ -418,6 +490,8 @@ export function projectTransfer(
             known.add(digest);
             pending.push(() => put("文件/" + entry.path, chunk));
             if (pending.length === 4) await flush();
+          } else {
+            countBytes(chunk.byteLength, 0);
           }
         }
         const sha = hash.digest("hex");
@@ -426,7 +500,9 @@ export function projectTransfer(
         cloud.set(entry.path, { path: entry.path, size: entry.size, chunks: parts, sha });
       }
       await flush();
+      emit();
       for (const path of directories) if (local.accepts(path)) await local.mkdir(path);
+      resetTransfer(downloads.reduce((sum, { file }) => sum + file.size, 0));
       for (const [index, { file, previous, overwrite }] of downloads.entries()) {
         progress("download", index + 1, downloads.length, file.path);
         const result = await local.restore(file.path, chunks(file), previous, overwrite);
@@ -465,6 +541,7 @@ export function projectTransfer(
     planFiles,
     uploadAttachments,
     downloadAttachments,
+    stopTransfer,
     writeNotes: (bytes: Uint8Array) => put(memoryPath, bytes),
   };
 }

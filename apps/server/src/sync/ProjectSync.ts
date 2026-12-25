@@ -171,6 +171,7 @@ const scanProject = Effect.fn("OssSync.scan")(function* (
     report,
     projectId,
     deps.attachmentsDir ?? "",
+    direction,
   );
   const scope = { projectId };
   const items = (yield* readNotes(deps.sql, scope)).filter((n) => n.scope === "project");
