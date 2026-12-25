@@ -33,7 +33,7 @@ import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import type { ProjectData } from "./ProjectArchive.ts";
-import { sameAttachments, type SyncMessage } from "./SyncArchive.ts";
+import { newSyncId, sameAttachments, type SyncMessage } from "./SyncArchive.ts";
 
 export class SyncThreadError extends Schema.TaggedError<SyncThreadError>()("SyncThreadError", {
   reason: Schema.String,
@@ -415,7 +415,7 @@ export const makeSyncThreads = Effect.gen(function* () {
     yield* sink.write({
       events: [
         {
-          id: EventId.make(`nexo-sync:delete:${threadId}`),
+          id: EventId.make(`nexo-sync:delete:${threadId}:${newSyncId()}`),
           threadId,
           type: "thread.deleted",
           providerInstanceId: thread.providerInstanceId,
@@ -426,9 +426,25 @@ export const makeSyncThreads = Effect.gen(function* () {
     });
   });
 
+  const replace = Effect.fn("SyncThreads.replace")(function* (
+    input: ApplyInput & { readonly threadId: ThreadId },
+  ) {
+    yield* remove(input.threadId);
+    const result = yield* create({
+      projectId: input.projectId,
+      syncId: input.syncId,
+      title: input.title,
+      messages: input.messages,
+      baseCount: input.baseCount,
+      ...(input.handoffId !== undefined ? { handoffId: input.handoffId } : {}),
+      ...(input.repair !== undefined ? { repair: input.repair } : {}),
+    });
+    return result.threadId;
+  });
+
   const list = (projectId: ProjectId) =>
     threads
       .listProjectThreads({ projectId, includeSubagents: false })
       .pipe(Effect.map((entries) => entries.map(({ id }) => id)));
-  return { read, apply, remove, list };
+  return { read, apply, remove, replace, list };
 });

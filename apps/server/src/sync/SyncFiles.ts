@@ -582,6 +582,7 @@ export async function projectFiles(
       path: string,
       chunks: AsyncIterable<Uint8Array>,
       previous?: string,
+      overwrite = false,
     ): Promise<"written" | "conflict" | "unchanged"> {
       return localIO(async () => {
         const dest = await destination(path);
@@ -598,13 +599,22 @@ export async function projectFiles(
                 const copy =
                   path.slice(0, path.length - ext.length) +
                   ".nexo-conflict-" +
-                  digest.slice(0, 12) +
+                  (overwrite ? present : digest).slice(0, 12) +
                   ext;
                 if (blocked.has(fold(copy))) throw fail("conflict");
                 const sibling = await target(base, copy, true);
                 if (!sibling) throw fail("invalid");
                 const existing = await stat(sibling);
                 await verifyIndex();
+                if (overwrite) {
+                  // Keep the local version as the conflict copy, then replace it with cloud content.
+                  if (!existing) await NodeFSP.rename(dest, sibling);
+                  else if ((await fileDigest(sibling, existing)) !== present)
+                    throw fail("conflict");
+                  else await NodeFSP.unlink(dest);
+                  await NodeFSP.rename(tmp, dest);
+                  return "conflict";
+                }
                 if (!existing) await commitStaged(tmp, sibling);
                 else if ((await fileDigest(sibling, existing)) !== digest) throw fail("conflict");
                 return "conflict";
@@ -617,6 +627,37 @@ export async function projectFiles(
         );
       });
     }
+    async function retire(path: string) {
+      return localIO(async () => {
+        const dest = await destination(path);
+        const info = await stat(dest);
+        if (!info) return;
+        if (!info.isFile() || info.nlink !== 1) throw fail("invalid");
+        const digest = await fileDigest(dest, info);
+        const ext = NodePath.extname(path);
+        const copy =
+          path.slice(0, path.length - ext.length) + ".nexo-conflict-" + digest.slice(0, 12) + ext;
+        if (blocked.has(fold(copy))) throw fail("conflict");
+        const sibling = await target(base, copy, true);
+        if (!sibling) throw fail("invalid");
+        const existing = await stat(sibling);
+        await verifyIndex();
+        if (!existing) await NodeFSP.rename(dest, sibling);
+        else if ((await fileDigest(sibling, existing)) === digest) await NodeFSP.unlink(dest);
+        else throw fail("conflict");
+      });
+    }
+    async function removeEmptyDirectory(path: string) {
+      return localIO(async () => {
+        const dest = await target(base, path, false);
+        if (!dest) return;
+        const info = await stat(dest);
+        if (!info || !info.isDirectory()) return;
+        await verifyIndex();
+        if ((await NodeFSP.readdir(dest)).length) return;
+        await NodeFSP.rmdir(dest);
+      });
+    }
     return {
       mode: selected,
       entries,
@@ -625,6 +666,8 @@ export async function projectFiles(
       accepts,
       read: readEntry,
       restore,
+      retire,
+      removeEmptyDirectory,
       mkdir,
     };
   });

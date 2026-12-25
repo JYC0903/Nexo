@@ -5,7 +5,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import { manageMemory, submitMemorySuggestion } from "../memory/MemoryStore.ts";
 import * as Sqlite from "../persistence/Sqlite.ts";
 import type { SyncNote } from "./SyncArchive.ts";
-import { applyNotes, planNotes, readNotes } from "./SyncNotes.ts";
+import { applyNotes, planCloudNotes, planNotes, readNotes } from "./SyncNotes.ts";
 
 const project = { projectId: ProjectId.make("alpha") };
 const here = { ...project, threadId: ThreadId.make("restored") };
@@ -133,5 +133,42 @@ it.effect("publishes text-free tombstones and refuses deletion versus concurrent
     expect(() => planNotes(items, base, [privateNote], links)).toThrow(OssSyncError);
     expect(yield* Effect.flip(apply(sql, stale))).toMatchObject({ reason: "conflict" });
     expect(yield* readNotes(sql, here)).toEqual(local);
+  }).pipe(Effect.provide(Sqlite.layerMemory)),
+);
+
+it.effect("cloud-wins plan replaces local memories and removes local-only ones", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const links = yield* apply(sql, planNotes([], [], base, {}));
+    const local = yield* readNotes(sql, here);
+    const sharedItem = local.find((item) => item.scope === "project")!;
+    yield* manageMemory(sql, {
+      ...project,
+      action: {
+        type: "edit",
+        id: sharedItem.id,
+        revision: sharedItem.revision,
+        text: "Local edit",
+        pinned: true,
+      },
+    });
+    yield* manageMemory(sql, {
+      ...project,
+      action: { type: "create", scope: "project", text: "Local only", pinned: false },
+    });
+    const current = yield* readNotes(sql, here);
+    const remote = [
+      { ...shared, text: "Cloud review" },
+      { ...privateNote, text: "Cloud thread note" },
+    ];
+    const plan = planCloudNotes(current, remote, links);
+    const next = yield* apply(sql, plan);
+    expect(next[shared.id]).toBe(sharedItem.id);
+    const rows = yield* readNotes(sql, here);
+    expect(rows.map((row) => [row.scope, row.text]).sort()).toEqual([
+      ["project", "Cloud review"],
+      ["thread", "Cloud thread note"],
+    ]);
+    expect(planCloudNotes(rows, remote, next).changes).toEqual([]);
   }).pipe(Effect.provide(Sqlite.layerMemory)),
 );

@@ -103,6 +103,79 @@ export function planNotes(
   return { notes, mapping, changes };
 }
 
+/** Cloud-wins plan: local memories are replaced with the remote set. */
+export function planCloudNotes(
+  local: readonly MemoryItem[],
+  remote: readonly SyncNote[],
+  links: Readonly<Record<string, string>>,
+) {
+  const unused = new Map(local.filter(syncable).map((n) => [n.id, n]));
+  const linked = new Set(Object.values(links));
+  const seen = new Set<string>();
+  const notes: SyncNote[] = [];
+  const mapping: Record<string, string> = {};
+  const changes: { before: MemoryItem | undefined; after: SyncNote }[] = [];
+  const deletion = (scope: string): SyncNote => ({
+    id: "",
+    scope: scope as SyncNote["scope"],
+    text: "",
+    pinned: false,
+    status: "deleted",
+  });
+  for (const incoming of remote) {
+    if (
+      !incoming.id ||
+      incoming.id in Object.prototype ||
+      seen.has(incoming.id) ||
+      (incoming.status !== "active" && incoming.pinned) ||
+      (incoming.status === "deleted"
+        ? incoming.text !== ""
+        : !incoming.text || incoming.text !== incoming.text.trim())
+    )
+      throw conflict();
+    seen.add(incoming.id);
+    const localId = links[incoming.id];
+    const matches = localId
+      ? []
+      : Array.from(unused.values()).filter(
+          (n) => !linked.has(n.id) && n.scope === incoming.scope && n.text === incoming.text,
+        );
+    const item = localId
+      ? unused.get(localId)
+      : (matches.find((n) => n.status === incoming.status) ?? matches[0]);
+    if (item && item.scope !== incoming.scope) throw conflict();
+    if (item) {
+      unused.delete(item.id);
+      mapping[incoming.id] = item.id;
+    }
+    const here: SyncNote | undefined = item
+      ? {
+          ...incoming,
+          text: item.text,
+          pinned: item.pinned,
+          status: item.status === "expired" ? "expired" : "active",
+        }
+      : undefined;
+    notes.push(incoming);
+    if (here && equal(here, incoming)) continue;
+    if (item && item.status === "expired" && incoming.status === "active") {
+      changes.push({ before: item, after: deletion(item.scope) });
+      delete mapping[incoming.id];
+      changes.push({ before: undefined, after: incoming });
+    } else if (item && item.status === "expired" && incoming.status === "expired") {
+      // An expired local row cannot be edited in place; keep the local tombstone as-is.
+    } else if (item) {
+      changes.push({ before: item, after: incoming });
+    } else if (incoming.status === "active") {
+      changes.push({ before: undefined, after: incoming });
+    }
+  }
+  for (const item of unused.values()) {
+    changes.push({ before: item, after: deletion(item.scope) });
+  }
+  return { notes, mapping, changes };
+}
+
 export const applyNotes = Effect.fn("Sync.applyNotes")(function* (
   sql: SqlClient.SqlClient,
   scope: Scope,

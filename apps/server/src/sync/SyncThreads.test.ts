@@ -37,7 +37,7 @@ import { syncProject } from "./ProjectSync.ts";
 import { projectArchive } from "./ProjectArchive.ts";
 import { projectTransfer } from "./ProjectTransfer.ts";
 import { planHistory } from "./ProjectHistory.ts";
-import type { ArchiveStore } from "./SyncArchive.ts";
+import type { ArchiveStore, SyncMessage } from "./SyncArchive.ts";
 import { makeSyncThreads } from "./SyncThreads.ts";
 
 const modelSelection = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" };
@@ -508,4 +508,27 @@ it.effect(
       );
       assert.equal(objects.size, 5);
     }).pipe(Effect.provide(Layer.merge(layer, NodeFileSystem.layer))),
+);
+
+it.effect(
+  "replaces a diverged local conversation with cloud history and removes local-only ones",
+  () =>
+    Effect.gen(function* () {
+      const sync = yield* setup;
+      const threadId = yield* sync.apply(input);
+      const cloud: SyncMessage[] = [
+        input.messages[0],
+        {
+          role: "assistant",
+          text: "The server expired the session.",
+          createdAt: "2026-10-01T09:03:00.000Z",
+        },
+      ];
+      const replaced = yield* sync.replace({ ...input, threadId, messages: cloud });
+      assert.equal(replaced, threadId);
+      assert.deepEqual((yield* sync.read(replaced)).messages, cloud);
+      assert.deepEqual(yield* sync.list(input.projectId), [replaced]);
+      yield* sync.remove(replaced);
+      assert.deepEqual(yield* sync.list(input.projectId), []);
+    }).pipe(Effect.provide(layer)),
 );

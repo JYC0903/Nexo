@@ -189,6 +189,7 @@ export function projectTransfer(
   async function downloadAttachments(
     blobs: readonly AttachmentBlob[],
     messages: readonly SyncMessage[],
+    overwrite = false,
   ) {
     const byId = new Map<string, ChatAttachment>();
     for (const message of messages)
@@ -203,12 +204,13 @@ export function projectTransfer(
       if (!path) continue;
       const existing = await readAttachmentInfo(path);
       if (existing) {
-        if (existing.size !== blob.size) throw conflict();
-        const current = NodeCrypto.createHash("sha256");
-        const stream = NodeFS.createReadStream(path);
-        for await (const chunk of stream) current.update(chunk as Uint8Array);
-        if (current.digest("hex") !== blob.sha) throw conflict();
-        continue;
+        if (existing.size === blob.size) {
+          const current = NodeCrypto.createHash("sha256");
+          const stream = NodeFS.createReadStream(path);
+          for await (const chunk of stream) current.update(chunk as Uint8Array);
+          if (current.digest("hex") === blob.sha) continue;
+        }
+        if (!overwrite) throw conflict();
       }
       progress("download", index + 1, blobs.length, attachment.name);
       await NodeFSP.mkdir(NodePath.dirname(path), { recursive: true, mode: 0o700 });
@@ -263,6 +265,7 @@ export function projectTransfer(
     remote: ProjectData | undefined,
     base: ProjectData | undefined,
     direction: "upload" | "download",
+    overwrite = false,
   ) {
     if (local.mode === "git")
       return {
@@ -273,6 +276,7 @@ export function projectTransfer(
         apply: async () => ({ files: [], emptyDirectories: [] }),
         downloads: 0,
         uploads: 0,
+        removed: 0,
         signature: archive.hash(encode([[], [], []])),
       };
     const prior = new Map(base?.files.map((f) => [f.path, f.sha]));
@@ -298,7 +302,7 @@ export function projectTransfer(
     for (const path of remote?.emptyDirectories ?? [])
       if (local.accepts(path)) register(path, false);
     const uploads: typeof local.entries = [];
-    const downloads: { file: FileRecord; previous?: string }[] = [];
+    const downloads: { file: FileRecord; previous?: string; overwrite?: boolean }[] = [];
     const conflictPaths: string[] = [];
     let conflicts = 0;
     let count = 0;
@@ -338,6 +342,16 @@ export function projectTransfer(
         checksums.set(file.path, digest);
         if (digest === file.sha) continue;
         const before = prior.get(file.path);
+        if (overwrite) {
+          if (digest === before) {
+            downloads.push({ file, previous: digest, overwrite: true });
+            continue;
+          }
+          conflicts++;
+          if (conflictPaths.length < 32) conflictPaths.push(file.path);
+          downloads.push({ file, overwrite: true });
+          continue;
+        }
         if (digest === before) {
           downloads.push({ file, previous: before });
           continue;
@@ -347,6 +361,23 @@ export function projectTransfer(
         downloads.push({ file });
       }
     }
+    const extras =
+      direction === "download" && overwrite
+        ? [...entries.values()].filter(
+            (entry) => local.accepts(entry.path) && !cloud.has(entry.path),
+          )
+        : [];
+    for (const entry of extras) {
+      conflicts++;
+      if (conflictPaths.length < 32) conflictPaths.push(entry.path);
+    }
+    const remoteDirectories = new Set(remote?.emptyDirectories ?? []);
+    const extraDirectories =
+      direction === "download" && overwrite
+        ? local.emptyDirectories.filter(
+            (directory) => local.accepts(directory) && !remoteDirectories.has(directory),
+          )
+        : [];
     const directories = new Set(
       direction === "download"
         ? (remote?.emptyDirectories ?? [])
@@ -396,12 +427,14 @@ export function projectTransfer(
       }
       await flush();
       for (const path of directories) if (local.accepts(path)) await local.mkdir(path);
-      for (const [index, { file, previous }] of downloads.entries()) {
+      for (const [index, { file, previous, overwrite }] of downloads.entries()) {
         progress("download", index + 1, downloads.length, file.path);
-        const result = await local.restore(file.path, chunks(file), previous);
-        if (result === "conflict" && (previous || !entries.has(file.path)))
+        const result = await local.restore(file.path, chunks(file), previous, overwrite);
+        if (result === "conflict" && !overwrite && (previous || !entries.has(file.path)))
           throw new OssSyncError({ reason: "conflict" });
       }
+      for (const entry of extras) await local.retire(entry.path);
+      for (const directory of extraDirectories) await local.removeEmptyDirectory(directory);
       const files = direction === "download" ? [...cloud.values()] : [...cloud.values()];
       return { files, emptyDirectories: [...directories].sort() };
     }
@@ -413,10 +446,13 @@ export function projectTransfer(
       apply,
       downloads: downloads.length,
       uploads: uploads.length,
+      removed: extras.length + extraDirectories.length,
       signature: archive.hash(
         encode([
           [...checksums],
           downloads.map(({ file }) => file.path),
+          extras.map((entry) => entry.path),
+          extraDirectories,
           [...directories].filter(local.accepts),
         ]),
       ),

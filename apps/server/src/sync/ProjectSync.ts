@@ -25,7 +25,7 @@ import {
   type SyncMessage,
 } from "./SyncArchive.ts";
 import { gitState, projectFiles } from "./SyncFiles.ts";
-import { applyNotes, planNotes, readNotes } from "./SyncNotes.ts";
+import { applyNotes, planCloudNotes, planNotes, readNotes } from "./SyncNotes.ts";
 import type { MemoryItem } from "@t3tools/contracts";
 import type { makeSyncThreads } from "./SyncThreads.ts";
 import { fail, io } from "./SyncIO.ts";
@@ -48,7 +48,10 @@ export type ProjectDeps = {
     }>,
     ProjectOperationError
   >;
-  threads: Pick<Effect.Success<typeof makeSyncThreads>, "list" | "read" | "apply">;
+  threads: Pick<
+    Effect.Success<typeof makeSyncThreads>,
+    "list" | "read" | "apply" | "remove" | "replace"
+  >;
   sql: SqlClient.SqlClient;
   store: (config: OssSyncConfig) => ArchiveStore;
   device: string;
@@ -93,6 +96,7 @@ type Scanned = {
   readonly baselines: Map<string, ReadonlyMap<string, ProjectData["threads"][number]>>;
   readonly threadPlans: Map<string, NotePlan>;
   readonly pullOnly: boolean;
+  readonly overwrite: boolean;
   readonly previewId: string;
   readonly projectPreview: NonNullable<OssSyncSnapshot["projectPreview"]>;
 };
@@ -122,6 +126,8 @@ const scanProject = Effect.fn("OssSync.scan")(function* (
   if (state.projects.some((p) => p.cloudId === id && p.projectId !== projectId))
     return yield* fail("conflict");
   const pullOnly = !bound && !!target.cloudId;
+  // Fetching a bound project is cloud-wins: local changes are replaced, not rejected.
+  const overwrite = direction === "download" && !!bound;
   const head = yield* io(async () => {
     if (bound || target.cloudId) return archive.load(id);
     const others = await archive.list();
@@ -176,7 +182,10 @@ const scanProject = Effect.fn("OssSync.scan")(function* (
         ? incoming
         : [];
   const notes = yield* Effect.try({
-    try: () => planNotes(items, prior, incoming, bound?.links ?? {}),
+    try: () =>
+      overwrite
+        ? planCloudNotes(items, incoming, bound?.links ?? {})
+        : planNotes(items, prior, incoming, bound?.links ?? {}),
     catch: () => fail("conflict"),
   });
   if (notes.notes.some((note) => isSensitiveMemory(note.text) || sensitive(note.text)))
@@ -254,7 +263,10 @@ const scanProject = Effect.fn("OssSync.scan")(function* (
     }
     const original = previous && revision ? (baselines.get(revision)?.get(key)?.notes ?? []) : [];
     const plan = yield* Effect.try({
-      try: () => planNotes(localNotes, original, incomingNotes, previous?.links ?? {}),
+      try: () =>
+        overwrite
+          ? planCloudNotes(localNotes, incomingNotes, previous?.links ?? {})
+          : planNotes(localNotes, original, incomingNotes, previous?.links ?? {}),
       catch: () => fail("conflict"),
     });
     if (plan.notes.some((n) => sensitive(n.text) || isSensitiveMemory(n.text)))
@@ -342,6 +354,7 @@ const scanProject = Effect.fn("OssSync.scan")(function* (
     baselines,
     threadPlans,
     pullOnly,
+    overwrite,
     previewId,
     projectPreview,
   };
@@ -415,7 +428,7 @@ const planProject = Effect.fn("OssSync.plan")(function* (
       if (!(yield* matchesLocal(scan, head.data))) return yield* fail("remoteChanges");
       alreadyUploaded = true;
     }
-  } else if (bound && base) {
+  } else if (bound && base && !scan.overwrite) {
     // A download must not silently overwrite local edits made since the last sync.
     const changed = yield* Effect.gen(function* () {
       const baseFiles = new Map(base.files.map((file) => [file.path, file.sha]));
@@ -497,7 +510,7 @@ const planProject = Effect.fn("OssSync.plan")(function* (
     item: "",
   });
   const filePlan = yield* io(() =>
-    scan.transfer.planFiles(scan.files, scan.remote, scan.base, direction),
+    scan.transfer.planFiles(scan.files, scan.remote, scan.base, direction, scan.overwrite),
   );
   return {
     direction,
@@ -524,12 +537,28 @@ const applyProject = Effect.fn("OssSync.apply")(function* (
   report?: (progress: OssProjectProgress) => void,
 ) {
   const { direction } = plan;
-  let downloaded = plan.filePlan.downloads > 0;
+  let downloaded =
+    plan.filePlan.downloads > 0 ||
+    plan.filePlan.removed > 0 ||
+    (scan.overwrite &&
+      (scan.notes.changes.length > 0 ||
+        [...scan.threadPlans.values()].some((notePlan) => notePlan.changes.length > 0)));
   let processed = 0;
   const cloudMessages: SyncMessage[] = [];
   const uploadMessages: SyncMessage[] = [];
   const syncThread = (input: Parameters<typeof deps.threads.apply>[0]) =>
     deps.threads.apply(input).pipe(Effect.mapError(() => fail("conflict")));
+  const clearThreadNotes = Effect.fn("OssSync.clearThreadNotes")(function* (threadId: ThreadId) {
+    const notes = (yield* readNotes(deps.sql, { projectId: scan.projectId, threadId })).filter(
+      (note) => note.scope === "thread",
+    );
+    if (!notes.length) return;
+    const clear = yield* Effect.try({
+      try: () => planCloudNotes(notes, [], {}),
+      catch: () => fail("conflict"),
+    });
+    yield* applyNotes(deps.sql, { projectId: scan.projectId, threadId }, clear);
+  });
   for (const key of scan.keys) {
     if (scan.skipped.has(key)) continue;
     const entry = scan.available.get(key);
@@ -554,6 +583,68 @@ const applyProject = Effect.fn("OssSync.apply")(function* (
       return yield* fail("busy");
     const there = other ? yield* io(() => scan.transfer.messages(other, messages)) : [];
     cloudMessages.push(...there);
+    if (direction === "download" && scan.overwrite) {
+      if (!other) {
+        if (entry) {
+          yield* clearThreadNotes(entry.threadId);
+          yield* deps.threads.remove(entry.threadId).pipe(Effect.mapError(() => fail("conflict")));
+          downloaded = true;
+        }
+        delete scan.conversations[key];
+        scan.threadPlans.delete(key);
+        continue;
+      }
+      let threadId = entry?.threadId;
+      const prefix =
+        !!entry &&
+        messages.length <= there.length &&
+        messages.every((message, index) => sameMessageCore(message, there[index]!));
+      if (entry && prefix) {
+        if (!sameSyncMessages(messages, there)) {
+          threadId = yield* syncThread({
+            projectId: scan.projectId,
+            syncId: key,
+            title: other.title,
+            messages: there,
+            baseCount: messages.length,
+            threadId: entry.threadId,
+          });
+          downloaded = true;
+        }
+      } else if (entry) {
+        yield* clearThreadNotes(entry.threadId);
+        threadId = yield* deps.threads
+          .replace({
+            projectId: scan.projectId,
+            syncId: key,
+            title: other.title,
+            messages: there,
+            baseCount: 0,
+            threadId: entry.threadId,
+          })
+          .pipe(Effect.mapError(() => fail("conflict")));
+        const incomingNotes = other.notes ?? [];
+        const notePlan = yield* Effect.try({
+          try: () => planCloudNotes([], incomingNotes, {}),
+          catch: () => fail("conflict"),
+        });
+        scan.threadPlans.set(key, notePlan);
+        downloaded = true;
+      } else {
+        threadId = yield* syncThread({
+          projectId: scan.projectId,
+          syncId: key,
+          title: other.title,
+          messages: there,
+          baseCount: 0,
+        });
+        downloaded = true;
+      }
+      if (!threadId) return yield* fail("conflict");
+      scan.rows.set(key, other);
+      scan.conversations[key] = { threadId, messages: other.messages };
+      continue;
+    }
     const priorCount = scan.conversations[key]?.messages ?? 0;
     if ((entry && messages.length < priorCount) || there.length < priorCount)
       return yield* fail("conflict");
@@ -616,7 +707,9 @@ const applyProject = Effect.fn("OssSync.apply")(function* (
   } else {
     const blobs = scan.remote?.attachments ?? [];
     if (blobs.length) {
-      const written = yield* io(() => scan.transfer.downloadAttachments(blobs, cloudMessages));
+      const written = yield* io(() =>
+        scan.transfer.downloadAttachments(blobs, cloudMessages, scan.overwrite),
+      );
       if (written > 0) downloaded = true;
     }
   }

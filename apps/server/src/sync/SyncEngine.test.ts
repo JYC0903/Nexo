@@ -68,6 +68,7 @@ const setup = Effect.gen(function* () {
     const projectId = ProjectId.make(name);
     const threadId = ThreadId.make(name + "-thread");
     const messages: SyncMessage[] = [];
+    let threadRemoved = false;
     const activity = { busy: false };
     const values = new Map<string, Uint8Array>();
     const databaseDirectory = yield* fs.makeTempDirectoryScoped({ prefix: "nexo-sync-db-" });
@@ -99,9 +100,9 @@ const setup = Effect.gen(function* () {
       },
       store: () => store,
       threads: {
-        list: () => Effect.sync(() => (messages.length ? [threadId] : [])),
+        list: () => Effect.sync(() => (!threadRemoved && messages.length ? [threadId] : [])),
         read: () =>
-          activity.busy
+          activity.busy || threadRemoved
             ? Effect.fail(new SyncThreadError({ reason: "busy" }))
             : Effect.sync(() => ({
                 projectId,
@@ -116,6 +117,18 @@ const setup = Effect.gen(function* () {
             if (input.repair) messages.splice(0, messages.length, ...input.messages);
             else messages.push(...input.messages.slice(input.baseCount));
             return threadId;
+          }),
+        remove: () =>
+          Effect.sync(() => {
+            threadRemoved = true;
+            messages.splice(0, messages.length);
+          }),
+        replace: (input) =>
+          Effect.sync(() => {
+            assert.equal(input.projectId, projectId);
+            threadRemoved = false;
+            messages.splice(0, messages.length, ...input.messages);
+            return input.threadId;
           }),
       },
     });
@@ -300,9 +313,49 @@ it.effect(
       assert.equal((yield* a.project("download")).result, "unchanged");
       assert.equal(objects.size, 10);
       a.messages.pop();
-      assert.equal((yield* Effect.flip(a.project("download"))).reason, "localChanges");
-      assert.equal(a.messages.length, 33);
+      assert.equal((yield* a.project("download")).result, "downloaded");
+      assert.equal(a.messages.length, 34);
+      assert.deepEqual(a.messages.at(-1), message(33));
     }).pipe(Effect.provide(layer)),
+);
+
+it.effect("fetching replaces local changes and local-only files with conflict copies", () =>
+  Effect.gen(function* () {
+    const { a, b, objects, fs } = yield* setup;
+    const path = yield* Path.Path;
+    yield* a.save;
+    yield* b.save;
+    a.messages.push(message(0));
+    yield* fs.writeFileString(a.report, "cloud v1");
+    const first = yield* a.project("upload");
+    const id = first.projectBindings![0]!.cloudId;
+    yield* b.project("download", id);
+    assert.equal(yield* fs.readFileString(b.report), "cloud v1");
+    yield* fs.writeFileString(b.report, "local edit");
+    yield* fs.writeFileString(path.join(b.workspace.root, "local-only.txt"), "local only");
+    yield* fs.writeFileString(a.report, "cloud v2");
+    yield* a.project("upload");
+    const before = objects.size;
+    const fetched = yield* b.project("download");
+    assert.equal(fetched.result, "downloaded");
+    assert.equal(fetched.projectPreview?.conflicts, 2);
+    assert.deepEqual([...(fetched.projectPreview?.conflictFiles ?? [])].sort(), [
+      "local-only.txt",
+      "report.md",
+    ]);
+    assert.equal(yield* fs.readFileString(b.report), "cloud v2");
+    assert.isFalse(yield* fs.exists(path.join(b.workspace.root, "local-only.txt")));
+    const copies = (yield* fs.readDirectory(b.workspace.root)).filter((name) =>
+      name.includes(".nexo-conflict-"),
+    );
+    const contents = yield* Effect.forEach(copies, (name) =>
+      fs.readFileString(path.join(b.workspace.root, name)),
+    );
+    assert.include(contents, "local edit");
+    assert.include(contents, "local only");
+    assert.equal((yield* b.project("download")).result, "unchanged");
+    assert.equal(objects.size, before);
+  }).pipe(Effect.provide(layer)),
 );
 
 it.effect(
@@ -327,7 +380,19 @@ it.effect(
         n.includes(".nexo-conflict-"),
       );
       assert.equal(yield* fs.readFileString(path.join(b.workspace.root, copy!)), "base");
-      assert.equal((yield* Effect.flip(b.project("download"))).reason, "localChanges");
+      const fetched = yield* b.project("download");
+      assert.equal(fetched.result, "downloaded");
+      assert.equal(fetched.projectPreview?.conflicts, 1);
+      assert.deepEqual(fetched.projectPreview?.conflictFiles, ["report.md"]);
+      assert.equal(yield* fs.readFileString(b.report), "base");
+      const copies = (yield* fs.readDirectory(b.workspace.root)).filter((n) =>
+        n.includes(".nexo-conflict-"),
+      );
+      const contents = yield* Effect.forEach(copies, (name) =>
+        fs.readFileString(path.join(b.workspace.root, name)),
+      );
+      assert.include(contents, "home");
+      assert.include(contents, "base");
     }).pipe(Effect.provide(layer)),
 );
 
@@ -466,7 +531,9 @@ it.effect("catches up a skipped busy thread and refuses divergent edits in eithe
     a.messages.push(message(3));
     const before = objects.size;
     assert.equal((yield* Effect.flip(a.project("upload"))).reason, "remoteChanges");
-    assert.equal((yield* Effect.flip(a.project("download"))).reason, "localChanges");
+    const fetched = yield* a.project("download");
+    assert.equal(fetched.result, "downloaded");
+    assert.deepEqual(a.messages, b.messages);
     assert.equal(objects.size, before);
     assert.deepEqual(b.messages.at(-1), message(2));
   }).pipe(Effect.provide(layer)),
@@ -539,9 +606,12 @@ it.effect(
       assert.equal((yield* b.project("download")).result, "unchanged");
       assert.equal(objects.size, after);
       b.messages[2] = { ...message(2), text: "different question" };
-      assert.equal((yield* Effect.flip(b.project("download"))).reason, "localChanges");
-      assert.equal((yield* Effect.flip(b.project("upload"))).reason, "conflict");
-      assert.equal(objects.size, after);
+      assert.equal((yield* b.project("download")).result, "downloaded");
+      assert.equal(b.messages[2]?.text, message(2).text);
+      assert.equal((yield* b.project("upload")).result, "uploaded");
+      const settled = objects.size;
+      assert.equal((yield* b.project("download")).result, "unchanged");
+      assert.equal(objects.size, settled);
     }).pipe(Effect.provide(layer)),
 );
 
