@@ -8,7 +8,7 @@ import * as NodeStringDecoder from "node:string_decoder";
 import { OssSyncError } from "@t3tools/contracts";
 import { isNetworkPath } from "@t3tools/shared/path";
 import * as Schema from "effect/Schema";
-import { isSensitiveMemory } from "../memory/memoryText.ts";
+import { containsSensitiveText } from "../memory/memoryText.ts";
 import {
   serverGitConfigEnv,
   unsetInheritedRepositoryEnv,
@@ -416,17 +416,27 @@ const rolloutReference = new RegExp(
   "gi",
 );
 
+const publicMediaReference =
+  /https:\/\/(?:unsplash\.com\/photos\/(?:[a-z]{1,20}-){3,20}[\w-]{11}|mixkit\.co\/free-stock-video\/(?:[a-z]{1,20}-){3,20}\d{3,9}\/|help\.pexels\.com\/hc\/en-us\/articles\/\d{6,16}(?:-[a-zA-Z]{1,20}){3,20})(?![\w+=-])/g;
+const separatorLine = /^[ \t]{0,8}(?:\/?\* )?(?:-{40,256}|={40,256})[ \t]{0,8}\r?$/gm;
+const unfinishedReference =
+  /(?:rollout-[\w.-]{0,112}|https:\/\/[\w./-]{0,480}|(?:^|\n)[ \t]{0,8}(?:\/?\* )?(?:-{1,256}|={1,256})[ \t]{0,8}\r?)$/i;
+
 function projectTextScanner() {
   const decoder = new NodeStringDecoder.StringDecoder("utf8");
   let tail = "";
   return (chunk?: Uint8Array) => {
     const text = tail + (chunk ? decoder.write(chunk) : decoder.end());
-    // A split rollout name looks like a long token until its extension and boundary arrive.
-    const partial = chunk ? (/rollout-[\w.-]{0,112}$/i.exec(text)?.[0] ?? "") : "";
+    // Wait for the right boundary before classifying a reference split across chunks.
+    const partial = chunk ? (unfinishedReference.exec(text.slice(-512))?.[0] ?? "") : "";
     const complete = text.slice(0, text.length - partial.length);
     const checked = complete.replace(rolloutReference, "rollout.jsonl");
-    if (isSensitiveMemory(checked)) throw fail("sensitive");
-    tail = checked.slice(-512) + partial;
+    // Only the long-token heuristic ignores these references. Check explicit credentials verbatim.
+    const tokens = checked
+      .replace(publicMediaReference, "reference")
+      .replace(separatorLine, "rule");
+    if (containsSensitiveText(checked, tokens)) throw fail("sensitive");
+    tail = tokens.slice(-512) + partial;
     return partial.length;
   };
 }

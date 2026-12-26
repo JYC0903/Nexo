@@ -71,7 +71,7 @@ export function syncFailure(reason: unknown, gt: ReturnType<typeof useGT>) {
     case "key":
       return gt`Check that the recovery key matches the one from the first device.`;
     case "sensitive":
-      return gt`Sync paused for potentially sensitive content. Review messages, memory and selected files.`;
+      return gt`Sync paused for potentially sensitive content. Check project files, paths, attachments and confirmed memories.`;
     case "busy":
       return gt`Wait for the active turn or sync to finish, then retry.`;
     case "storage":

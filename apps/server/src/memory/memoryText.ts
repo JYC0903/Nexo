@@ -5,14 +5,21 @@ const credentialPatterns = [
   /(?:-{3,}BEGIN [\w ]*PRIVATE KEY|\bBearer\s+\S+|:\/\/[^\s/]+:[^\s/]+@)/iu,
   /(?:\b(?:sk|rk)-(?:[\w-]{12,})|(?:gh[pousr]|github_pat|glpat|xox[baprs])[-_][\w-]{8,}|\bAKIA[A-Z0-9]{16}\b|\beyJ[\w-]{6,}\.[\w-]{6,}\.)/u,
   /(?:api[_ -]?key|access[_ -]?key|auth(?:orization)?|cookie|secret|token|pass(?:word|wd)|密码|口令|密钥|令牌)["']?\s*(?:[:=：]|是|为|\bis\b)\s*\S/iu,
-  /[a-zA-Z0-9+_=-]{40,}/u,
   /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f\u202a-\u202e\u2066-\u2069]/u,
 ];
 
+const normalizeForScan = (text: string) =>
+  text.normalize("NFKC").replace(/\b(?:[a-f\d]{40}|[a-f\d]{64})\b/giu, "revision");
+
+export function containsSensitiveText(text: string, longTokenText = text) {
+  const plain = normalizeForScan(text);
+  if (credentialPatterns.some((pattern) => pattern.test(plain))) return true;
+  const tokens = longTokenText === text ? plain : normalizeForScan(longTokenText);
+  return /[a-zA-Z0-9+_=-]{40,}/u.test(tokens);
+}
+
 export function isSensitiveMemory(text: string) {
-  const plain = text.normalize("NFKC");
-  const noRevisions = plain.replace(/\b(?:[a-f\d]{40}|[a-f\d]{64})\b/giu, "revision");
-  return credentialPatterns.some((pattern) => pattern.test(noRevisions));
+  return containsSensitiveText(text);
 }
 
 const explicit =

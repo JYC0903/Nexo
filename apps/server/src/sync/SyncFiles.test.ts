@@ -309,6 +309,40 @@ describe("project file sync", () => {
     });
   });
 
+  it("allows license rules and media credits without exempting credentials or entire URLs", async () => {
+    await using f = await fixture();
+    const photo = "https://unsplash.com/photos/a-small-boat-on-a-lake-at-sunset-Ab3D_56789X";
+    const credits = [
+      "-".repeat(78),
+      "/* " + "=".repeat(68),
+      " * " + "=".repeat(68),
+      photo,
+      "https://mixkit.co/free-stock-video/small-waves-breaking-on-the-shore-at-dusk-12345/#credit",
+      "https://help.pexels.com/hc/en-us/articles/123456789-How-to-credit-the-original-photographer",
+    ].join("\r\n");
+    await f.write("sources.tsv", credits);
+    const scan = await projectFiles(f.root, "full", []);
+    expect(Buffer.concat(await Array.fromAsync(scan.read(scan.entries[0]!))).toString()).toBe(
+      credits,
+    );
+    await scan.restore("copy.md", chunks(...credits));
+    expect(await NodeFSP.readFile(f.path("copy.md"), "utf8")).toBe(credits);
+    for (const unsafe of [
+      "token: " + photo,
+      photo + "?key=" + "x".repeat(48),
+      photo + "x",
+      photo.replace("small-", "sk-"),
+      photo.replace("unsplash.com", "other.example"),
+      "id" + "-".repeat(60),
+      "=".repeat(60) + "suffix",
+      "-".repeat(60) + "\nBearer example",
+    ]) {
+      await expect(scan.restore("unsafe.md", chunks(...unsafe))).rejects.toMatchObject({
+        reason: "sensitive",
+      });
+    }
+  });
+
   it("keeps rollout references byte-for-byte across chunks without exempting nearby secrets", async () => {
     await using f = await fixture();
     const id = "019a5f00-0000-7000-8000-00000000000a";

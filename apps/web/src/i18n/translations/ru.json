@@ -19247,7 +19247,7 @@
   "691424718555c43d": "Could not reach OSS. Check the network and endpoint, then retry.",
   "bc0b14ef28d8c2a1": "Unexpected response from OSS. Check the endpoint and try again.",
   "f67b9647cb3c092e": "Check that the recovery key matches the one from the first device.",
-  "b3f3c20b473c1ae8": "Sync paused for potentially sensitive content. Review messages, memory and selected files.",
+  "aa0b97d3b706642f": "Синхронизация приостановлена из-за возможного наличия конфиденциальных данных. Проверьте файлы проекта, пути, вложения и подтверждённые записи памяти.",
   "d104ae0d70a3354b": "Wait for the active turn or sync to finish, then retry.",
   "0cbdf1f7ee6152e9": "Could not access local storage. Check file permissions and available space.",
   "34c48caff8573c91": "Check the selected thread and project paths. Only supported data can sync.",
