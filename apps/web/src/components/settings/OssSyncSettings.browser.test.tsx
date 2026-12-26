@@ -225,6 +225,9 @@ it("selects linked local projects by default and offers fetching cloud changes o
   );
   await button("Upload selected projects (1)").click();
   await expect.element(button("Fetch cloud changes")).toBeVisible();
+  expect(screen.getByRole("alert").element().textContent).toContain(
+    "will overwrite unuploaded changes, including conversations",
+  );
   await button("Fetch cloud changes").click();
   expect(rpc.mock.calls.at(-1)?.[1].input).toEqual({ type: "projectList" });
 });

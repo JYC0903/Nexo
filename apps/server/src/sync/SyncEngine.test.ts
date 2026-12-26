@@ -531,6 +531,12 @@ it.effect("catches up a skipped busy thread and refuses divergent edits in eithe
     assert.equal((yield* b.project("download")).projectPreview?.skipped, 1);
     assert.equal(b.messages.length, 1);
     b.activity.busy = false;
+    const afterSkip = objects.size;
+    assert.equal((yield* Effect.flip(b.preview("upload"))).reason, "remoteChanges");
+    b.messages.push(message(3));
+    assert.equal((yield* Effect.flip(b.project("upload"))).reason, "remoteChanges");
+    assert.deepEqual(b.messages, [message(0), message(3)]);
+    assert.equal(objects.size, afterSkip);
     assert.equal((yield* b.project("download")).result, "downloaded");
     assert.deepEqual(a.messages, b.messages);
     b.messages.push(message(2));

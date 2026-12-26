@@ -6,7 +6,7 @@
   "daaab48f0e2e84d0": "로컬 Git 브랜치, 커밋 또는 로컬 변경 사항이 클라우드 복사본과 다릅니다. Git으로 확인하세요.",
   "a880463be8ca5036": ["충돌 사본: ", ["files"]],
   "ee3c5f2d6a7afe74": "이 컴퓨터에 업로드되지 않은 변경 사항이 있습니다. 먼저 '로컬 프로젝트'에서 업로드하거나 변경 사항을 버린 후 가져오세요.",
-  "e22b1adb5a4193d1": "클라우드에 더 새로운 변경 사항이 있습니다. 먼저 '클라우드 프로젝트'에서 가져온 후 업로드하세요.",
+  "6247223e72dd5219": "이 컴퓨터에 아직 가져오지 않은 변경 사항이 클라우드에 있습니다. 먼저 로컬 작업을 백업하세요. 클라우드 프로젝트에서 가져오면 대화를 포함해 업로드하지 않은 변경 사항을 덮어씁니다.",
   "78bb9dca07ee9274": "Upload conversations, attachments, confirmed memories, and non-Git project files to the cloud. Fetch them from Cloud projects on the other computer.",
   "8d6e815eebbab1ab": ["선택한 프로젝트 가져오기 (", ["count"], ")"],
   "a021b18a8917f464": ["“", ["title"], "”이 기본 한도를 초과했습니다. 이번에만 업로드할까요?"],

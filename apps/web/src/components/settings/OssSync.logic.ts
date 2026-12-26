@@ -60,7 +60,7 @@ export function syncFailure(reason: unknown, gt: ReturnType<typeof useGT>) {
     case "localChanges":
       return gt`This computer has changes that were not uploaded. Upload them from Local projects first, or discard them before fetching.`;
     case "remoteChanges":
-      return gt`The cloud has newer changes. Fetch them from Cloud projects first, then upload.`;
+      return gt`The cloud has changes this computer hasn't fetched. Back up local work first. Fetching from Cloud projects will overwrite unuploaded changes, including conversations.`;
     case "size":
       return gt`The selection exceeds the sync limit. Choose less data.`;
     case "timeout":

@@ -428,6 +428,23 @@ const planProject = Effect.fn("OssSync.plan")(function* (
       // cloud copy equals local instead of reporting a false remote change.
       if (!(yield* matchesLocal(scan, head.data))) return yield* fail("remoteChanges");
       alreadyUploaded = true;
+    } else if (bound && head) {
+      // A fetch advances the project revision even if a busy conversation was skipped.
+      for (const row of head.data.threads) {
+        const previous = bound.conversations[row.id];
+        const local = scan.available.get(row.id);
+        if (!previous || !local || row.messages <= previous.messages) continue;
+        if (row.messages > local.messages.length) return yield* fail("remoteChanges");
+        const cloud = yield* io(() => transfer.messages(row, local.messages));
+        const history = planHistory(
+          local.messages,
+          cloud,
+          previous.messages,
+          local.legacyIndices,
+          row.repair,
+        );
+        if (history?.messages.length !== local.messages.length) return yield* fail("remoteChanges");
+      }
     }
   } else if (bound && base && !scan.overwrite) {
     // A download must not silently overwrite local edits made since the last sync.
