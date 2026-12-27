@@ -194,18 +194,26 @@ const setup = Effect.gen(function* () {
 });
 
 it.effect(
-  "requires a matching large-project confirmation before upload and still checks sensitive text",
+  "estimates only missing objects for large uploads, with no writes before confirmation",
   () =>
     Effect.gen(function* () {
       const { a, objects, fs } = yield* setup;
+      const path = yield* Path.Path;
       yield* a.save;
       const limit = 512 * 1024 ** 2;
-      yield* fs.writeFileString(a.report, "token: synthetic value");
-      yield* fs.truncate(a.report, limit);
+      const file = path.join(a.workspace.root, "blocks.bin");
+      yield* fs.writeFileString(file, "");
+      yield* fs.truncate(file, limit);
       assert.isUndefined((yield* a.preview("upload")).projectPreview?.overLimit);
-      yield* fs.truncate(a.report, limit + 1);
+      yield* fs.truncate(file, limit + 1);
+      a.messages.push(message(0));
       const preview = (yield* a.preview("upload")).projectPreview!;
       assert.deepEqual(preview.overLimit, { bytes: { actual: limit + 1, limit } });
+      // The 64 identical 8 MiB blocks only need one upload.
+      assert.equal(preview.pendingFiles, 1);
+      assert.isAbove(preview.uploadBytes!, 8 * 1024 ** 2);
+      assert.isBelow(preview.uploadBytes!, 9 * 1024 ** 2);
+      assert.equal(objects.size, 0);
       const target = {
         ...a.projectTarget,
         direction: "upload" as const,
@@ -213,22 +221,41 @@ it.effect(
       };
       assert.equal((yield* Effect.flip(a.run({ type: "projectSync", target }))).reason, "size");
       const confirmed = { ...target, confirmLargeProject: true as const };
-      yield* fs.truncate(a.report, limit + 2);
+      const sensitive = path.join(a.workspace.root, "a.md");
+      yield* fs.writeFileString(sensitive, "token: synthetic value");
       assert.equal(
         (yield* Effect.flip(a.run({ type: "projectSync", target: confirmed }))).reason,
         "conflict",
       );
-      const fresh = (yield* a.preview("upload")).projectPreview!;
-      assert.equal(
-        (yield* Effect.flip(
-          a.run({
-            type: "projectSync",
-            target: { ...confirmed, previewId: fresh.previewId },
-          }),
-        )).reason,
-        "sensitive",
-      );
+      assert.equal((yield* Effect.flip(a.preview("upload"))).reason, "sensitive");
       assert.equal(objects.size, 0);
+      yield* fs.remove(sensitive);
+      const stored = () => [...objects.values()].reduce((sum, data) => sum + data.byteLength, 0);
+      const upload = (previewId: string) =>
+        a.run({ type: "projectSync", target: { ...confirmed, previewId } });
+      yield* upload(preview.previewId);
+      assert.equal(stored(), preview.uploadBytes);
+      const before = stored();
+      const unchanged = (yield* a.preview("upload")).projectPreview!;
+      assert.equal(unchanged.uploadBytes, 0);
+      assert.equal(unchanged.pendingFiles, 0);
+      yield* fs.truncate(file, limit + 2);
+      const id = ChatAttachmentId.make("office-thread-0b7b69e7-a1ae-4851-b578-db7106ffc64f");
+      yield* fs.writeFileString(path.join(a.attachmentsDir, `${id}.png`), "image");
+      a.messages.push({
+        ...message(1),
+        attachments: [{ type: "image", id, name: "shot.png", mimeType: "image/png", sizeBytes: 5 }],
+      });
+      yield* manageMemory(a.sql, {
+        projectId: a.projectId,
+        action: { type: "create", scope: "project", text: "Weekly reports", pinned: true },
+      });
+      const incremental = (yield* a.preview("upload")).projectPreview!;
+      assert.equal(incremental.pendingFiles, 1);
+      assert.isBelow(incremental.uploadBytes!, 16 * 1024);
+      assert.equal(stored(), before);
+      yield* upload(incremental.previewId);
+      assert.equal(stored() - before, incremental.uploadBytes);
     }).pipe(Effect.provide(layer)),
 );
 

@@ -9,11 +9,8 @@
   "6247223e72dd5219": "Hay cambios en la nube que este equipo aún no ha descargado. Haz una copia de seguridad local primero. Al descargar desde Proyectos en la nube se sobrescribirán los cambios sin subir, incluidas las conversaciones.",
   "78bb9dca07ee9274": "Upload conversations, attachments, confirmed memories, and non-Git project files to the cloud. Fetch them from Cloud projects on the other computer.",
   "8d6e815eebbab1ab": ["Descargar proyectos seleccionados (", ["count"], ")"],
-  "a021b18a8917f464": [
-    "¿Subir «",
-    ["title"],
-    "» esta vez aunque supere los límites predeterminados?"
-  ],
+  "0642b86ccc54765b": ["¿Subir los cambios de «", ["title"], "»?"],
+  "71096a2a7248ecb8": ["Tamaño estimado de la subida: ", ["size"]],
   "fcec786fab83dfea": [
     "¿Descargar «",
     ["title"],

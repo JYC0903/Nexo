@@ -9,11 +9,8 @@
   "6247223e72dd5219": "Auf diesem Computer fehlen Änderungen aus der Cloud. Sichere zuerst deine lokale Arbeit. Beim Abrufen unter „Cloud-Projekte“ werden nicht hochgeladene Änderungen einschließlich Unterhaltungen überschrieben.",
   "78bb9dca07ee9274": "Upload conversations, attachments, confirmed memories, and non-Git project files to the cloud. Fetch them from Cloud projects on the other computer.",
   "8d6e815eebbab1ab": ["Ausgewählte Projekte abrufen (", ["count"], ")"],
-  "a021b18a8917f464": [
-    "„",
-    ["title"],
-    "“ diesmal trotz Überschreitung der Standardgrenzen hochladen?"
-  ],
+  "0642b86ccc54765b": ["Änderungen an „", ["title"], "“ hochladen?"],
+  "71096a2a7248ecb8": ["Geschätzte Uploadgröße: ", ["size"]],
   "fcec786fab83dfea": [
     "„",
     ["title"],

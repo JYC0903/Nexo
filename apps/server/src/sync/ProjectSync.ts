@@ -106,6 +106,7 @@ const scanProject = Effect.fn("OssSync.scan")(function* (
   deps: ProjectDeps,
   state: SyncState,
   target: OssProjectTarget,
+  preview: boolean,
   report?: (progress: OssProjectProgress) => void,
 ) {
   const { projectId, direction } = target;
@@ -121,7 +122,11 @@ const scanProject = Effect.fn("OssSync.scan")(function* (
   if (direction === "download" && !bound && !target.cloudId) return yield* fail("notFound");
   const { config } = state;
   const store = yield* Effect.try({ try: () => deps.store(config), catch: () => fail("config") });
-  const archive = projectArchive(store, config.recoveryKey);
+  const archive = projectArchive(
+    store,
+    config.recoveryKey,
+    preview && direction === "upload" ? "estimate" : "sync",
+  );
   const legacy = createArchive(store, config.recoveryKey);
   const id = bound?.cloudId ?? target.cloudId ?? legacy.streamId("project", projectId);
   if (state.projects.some((p) => p.cloudId === id && p.projectId !== projectId))
@@ -954,19 +959,33 @@ export const syncProject = Effect.fn("OssSync.project")(function* (
   preview: boolean,
   report?: (progress: OssProjectProgress) => void,
 ) {
-  const scan = yield* scanProject(deps, state, target, report);
+  const scan = yield* scanProject(deps, state, target, preview, report);
   if (preview && target.confirmLargeProject && target.previewId !== scan.previewId)
     return yield* fail("conflict");
   if (!preview && !scan.overwrite && target.previewId !== scan.previewId)
     return yield* fail("conflict");
-  // Planning an incremental transfer can read every local byte. Ask before that work.
+  // Keep the fetch safety gate separate. For uploads, show the size of the
+  // incremental payload before authorizing any writes, including the manifest.
   if (scan.files.overLimit && !target.confirmLargeProject) {
-    if (preview)
+    if (!preview) return yield* fail("size");
+    const projectPreview = { ...scan.projectPreview, overLimit: scan.files.overLimit };
+    if (scan.direction === "upload" && scan.archive.estimate) {
+      const plan = yield* planProject(deps, scan);
+      if (!plan.alreadyUploaded) {
+        yield* io(() => scan.archive.indexObjects(scan.id, scan.title));
+        const applied = yield* applyProject(deps, scan, plan);
+        yield* publishProject(deps, scan, applied);
+      }
       return {
-        projectPreview: { ...scan.projectPreview, overLimit: scan.files.overLimit },
+        projectPreview: {
+          ...projectPreview,
+          pendingFiles: plan.filePlan.uploads,
+          uploadBytes: scan.archive.estimate.bytes,
+        },
         result: "ok" as const,
       };
-    return yield* fail("size");
+    }
+    return { projectPreview, result: "ok" as const };
   }
   const plan = yield* planProject(deps, scan, report);
   const inspected = scan.overwrite ? yield* inspectOverwrite(scan, plan) : undefined;

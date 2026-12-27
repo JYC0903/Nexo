@@ -24,21 +24,27 @@ export async function confirmProjectSync(
   let next = { ...target, previewId: preview.previewId };
   if (preview.overLimit) {
     const { files, bytes, entries } = preview.overLimit;
-    const lines = [
-      target.direction === "upload"
-        ? gt`Upload “${{ title }}” above the default limits this time?`
-        : gt`Fetch “${{ title }}” above the default limits this time?`,
-    ];
-    if (files)
-      lines.push(gt`Local files: ${{ actual: files.actual }} (limit ${{ limit: files.limit }})`);
-    if (bytes)
-      lines.push(
-        gt`Local size: ${{ actual: projectSize(bytes.actual) }} (limit ${{ limit: projectSize(bytes.limit) }})`,
-      );
-    if (entries)
-      lines.push(
-        gt`Scanned entries: ${{ actual: entries.actual }} (limit ${{ limit: entries.limit }})`,
-      );
+    const lines: string[] = [];
+    if (target.direction === "upload") {
+      lines.push(gt`Upload changes to “${{ title }}”?`);
+      if (preview.uploadBytes !== undefined) {
+        lines.push(gt`Estimated upload: ${{ size: formatBytes(preview.uploadBytes) }}`);
+        if (preview.pendingFiles)
+          lines.push(gt`Pending files ${{ pending: preview.pendingFiles }}`);
+      }
+    } else {
+      lines.push(gt`Fetch “${{ title }}” above the default limits this time?`);
+      if (files)
+        lines.push(gt`Local files: ${{ actual: files.actual }} (limit ${{ limit: files.limit }})`);
+      if (bytes)
+        lines.push(
+          gt`Local size: ${{ actual: projectSize(bytes.actual) }} (limit ${{ limit: projectSize(bytes.limit) }})`,
+        );
+      if (entries)
+        lines.push(
+          gt`Scanned entries: ${{ actual: entries.actual }} (limit ${{ limit: entries.limit }})`,
+        );
+    }
     lines.push(
       gt`Large projects may take longer and incur OSS charges. Cancel to skip this project.`,
     );

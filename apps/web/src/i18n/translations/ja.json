@@ -16,11 +16,8 @@
   "6247223e72dd5219": "この端末に未取得の変更がクラウドにあります。先にローカルの作業をバックアップしてください。「クラウドプロジェクト」から取得すると、会話を含む未アップロードの変更が上書きされます。",
   "78bb9dca07ee9274": "Upload conversations, attachments, confirmed memories, and non-Git project files to the cloud. Fetch them from Cloud projects on the other computer.",
   "8d6e815eebbab1ab": ["選択したプロジェクトを取得（", ["count"], "）"],
-  "a021b18a8917f464": [
-    "「",
-    ["title"],
-    "」は既定の上限を超えています。今回だけアップロードしますか？"
-  ],
+  "0642b86ccc54765b": ["「", ["title"], "」の変更をアップロードしますか？"],
+  "71096a2a7248ecb8": ["今回の推定アップロード量：", ["size"]],
   "fcec786fab83dfea": ["「", ["title"], "」は既定の上限を超えています。今回だけ取得しますか？"],
   "44d6e70db359310e": ["ローカルのファイル数：", ["actual"], "（上限 ", ["limit"], "）"],
   "bf1c4920d519b494": ["ローカルの合計サイズ：", ["actual"], "（上限 ", ["limit"], "）"],

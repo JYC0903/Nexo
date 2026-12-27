@@ -120,6 +120,7 @@ export const OssSyncSnapshot = Schema.Struct({
   projectPreview: Schema.optionalKey(
     Schema.Struct({
       previewId,
+      uploadBytes: Schema.optionalKey(NonNegativeInt),
       overLimit: Schema.optionalKey(
         Schema.Struct({
           files: Schema.optionalKey(exceededLimit),

@@ -9,11 +9,8 @@
   "6247223e72dd5219": "Cet ordinateur n’a pas encore récupéré certaines modifications du cloud. Sauvegardez d’abord votre travail local. La récupération depuis les projets cloud écrasera les modifications non envoyées, y compris les conversations.",
   "78bb9dca07ee9274": "Upload conversations, attachments, confirmed memories, and non-Git project files to the cloud. Fetch them from Cloud projects on the other computer.",
   "8d6e815eebbab1ab": ["Récupérer les projets sélectionnés (", ["count"], ")"],
-  "a021b18a8917f464": [
-    "Envoyer « ",
-    ["title"],
-    " » cette fois malgré le dépassement des limites par défaut ?"
-  ],
+  "0642b86ccc54765b": ["Envoyer les modifications de « ", ["title"], " » ?"],
+  "71096a2a7248ecb8": ["Volume estimé de l’envoi : ", ["size"]],
   "fcec786fab83dfea": [
     "Récupérer « ",
     ["title"],

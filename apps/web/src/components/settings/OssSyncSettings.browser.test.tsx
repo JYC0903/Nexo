@@ -412,12 +412,47 @@ it("selects all local projects and syncs them one after another", async () => {
   expect(text.match(/Uploaded to OSS\./g)).toHaveLength(2);
 });
 
+it.each([390, 1280])(
+  "shows a zero-byte upload instead of the local project size at %i px",
+  async (width) => {
+    await page.viewport(width, 844);
+    const large = {
+      ...projectPreview,
+      mode: "full" as const,
+      uploadBytes: 0,
+      overLimit: { bytes: { actual: 15_612_000_000, limit: 512 * 1024 ** 2 } },
+    };
+    using rpc = vi
+      .spyOn(ossSync, "run")
+      .mockReturnValueOnce(success())
+      .mockReturnValueOnce(success({ projectPreview: large }));
+    await using screen = await render(
+      <>
+        {settings()}
+        <ConfirmDialogHost />
+      </>,
+      { locale: "zh" },
+    );
+    await screen.getByRole("checkbox", { name: "Office" }).click();
+    await screen.getByRole("button", { name: "上传所选项目（1）" }).click();
+    const dialog = page.getByRole("alertdialog");
+    await expect.element(dialog).toBeVisible();
+    expect(dialog.element().textContent).toContain("本次预计上传：0 B");
+    expect(dialog.element().textContent).not.toContain("本机文件总量");
+    expect(dialog.element().scrollWidth).toBeLessThanOrEqual(dialog.element().clientWidth);
+    await dialog.getByRole("button", { name: "取消" }).click();
+    expect(rpc.mock.calls.some((call) => call[1].input.type === "projectSync")).toBe(false);
+  },
+);
+
 it("skips only the cancelled large project and confirms the next preview separately", async () => {
   const large = {
     ...projectPreview,
     mode: "full" as const,
     files: 5775,
     bytes: 4595615007,
+    pendingFiles: 2,
+    uploadBytes: 1536,
     overLimit: {
       files: { actual: 5775, limit: 4096 },
       bytes: { actual: 4595615007, limit: 512 * 1024 ** 2 },
@@ -439,8 +474,9 @@ it("skips only the cancelled large project and confirms the next preview separat
   await screen.getByRole("button", { name: "Upload selected projects (2)" }).click();
   const dialog = page.getByRole("alertdialog");
   await expect.element(dialog.getByRole("heading", { name: /Home/ })).toBeVisible();
-  expect(dialog.element().textContent).toContain("5775 (limit 4096)");
-  expect(dialog.element().textContent).toContain("4.28 GiB (limit 512 MiB)");
+  expect(dialog.element().textContent).toContain("Estimated upload: 1.50 KB");
+  expect(dialog.element().textContent).toContain("Pending files 2");
+  expect(dialog.element().textContent).not.toMatch(/5775|4\.28 GiB|512 MiB/);
   await dialog.getByRole("button", { name: "Cancel" }).click();
   await expect.element(dialog.getByRole("heading", { name: /Office/ })).toBeVisible();
   expect(rpc.mock.calls.map((call) => call[1].input.type)).toEqual([

@@ -126,8 +126,16 @@ function validate(data: ProjectData) {
   }
 }
 
-export function projectArchive(store: ArchiveStore, recoveryKey: string) {
+export function projectArchive(
+  store: ArchiveStore,
+  recoveryKey: string,
+  mode: "sync" | "estimate" = "sync",
+) {
   const { id: hash, open, write } = archiveCipher(store, recoveryKey, "nexo-project-v2");
+  // Count a dry run's new objects, not the size of the local tree. The archive
+  // envelope adds a 12-byte nonce and a 16-byte tag; attachments are stored raw.
+  const estimate = mode === "estimate" ? { bytes: 0 } : undefined;
+  const sealedSize = (data: Uint8Array) => data.byteLength + 12 + 16;
   const verified = new Set<string>();
   const existing = new Set<string>();
 
@@ -160,7 +168,9 @@ export function projectArchive(store: ArchiveStore, recoveryKey: string) {
     const digest = hash(data);
     const key = object(id, title, path, digest);
     if (!verified.has(key)) {
-      if (existing.has(key)) {
+      if (estimate) {
+        if (!existing.has(key)) estimate.bytes += sealedSize(data);
+      } else if (existing.has(key)) {
         if (!(await open(key)).equals(data)) throw invalid();
       } else await write(key, data);
       verified.add(key);
@@ -179,7 +189,9 @@ export function projectArchive(store: ArchiveStore, recoveryKey: string) {
       const verify = async () => {
         if (sha(await store.get(key)) !== digest) throw invalid();
       };
-      if (existing.has(key)) await verify();
+      if (estimate) {
+        if (!existing.has(key)) estimate.bytes += data.byteLength;
+      } else if (existing.has(key)) await verify();
       else await writeVerified(store, key, data, verify);
       plainVerified.add(key);
     }
@@ -297,6 +309,10 @@ export function projectArchive(store: ArchiveStore, recoveryKey: string) {
     const previous = parent ?? root;
     const content = Buffer.from(JSON.stringify({ version: 2, parent: previous, data }));
     const revision = hash(content);
+    if (estimate) {
+      estimate.bytes += sealedSize(content);
+      return { revision, data };
+    }
     const [head] = await list(data.id);
     if (head?.revision === revision) return head;
     if (head?.revision !== parent || (head && head.data.title !== data.title)) throw conflict();
@@ -309,6 +325,7 @@ export function projectArchive(store: ArchiveStore, recoveryKey: string) {
   }
 
   return {
+    estimate,
     list: () => list(),
     load,
     publish,

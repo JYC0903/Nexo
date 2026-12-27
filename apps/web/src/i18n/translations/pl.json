@@ -9,11 +9,8 @@
   "6247223e72dd5219": "Na tym komputerze brakuje zmian z chmury. Najpierw utwórz kopię zapasową lokalnej pracy. Pobranie z projektów w chmurze nadpisze niewysłane zmiany, w tym rozmowy.",
   "78bb9dca07ee9274": "Upload conversations, attachments, confirmed memories, and non-Git project files to the cloud. Fetch them from Cloud projects on the other computer.",
   "8d6e815eebbab1ab": ["Pobierz wybrane projekty (", ["count"], ")"],
-  "a021b18a8917f464": [
-    "Wysłać „",
-    ["title"],
-    "” mimo przekroczenia domyślnych limitów tylko tym razem?"
-  ],
+  "0642b86ccc54765b": ["Przesłać zmiany w projekcie „", ["title"], "”?"],
+  "71096a2a7248ecb8": ["Szacowany rozmiar wysyłanych danych: ", ["size"]],
   "fcec786fab83dfea": [
     "Pobrać „",
     ["title"],

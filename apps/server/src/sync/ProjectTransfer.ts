@@ -77,7 +77,7 @@ export function projectTransfer(
     total: number,
     item: string,
   ) {
-    last = { phase, current, total, item };
+    last = { phase: archive.estimate ? "scan" : phase, current, total, item };
     emit();
   }
   function resetTransfer(totalBytes: number) {
@@ -402,6 +402,10 @@ export function projectTransfer(
     for (const path of remote?.emptyDirectories ?? [])
       if (local.accepts(path)) register(path, false);
     const uploads: typeof local.entries = [];
+    // For a large upload preview, build the manifest and count missing chunks
+    // in a single streaming pass instead of reading changed files twice.
+    const estimating = direction === "upload" && !!archive.estimate && !!local.overLimit;
+    let changedFiles = 0;
     const downloads: { file: FileRecord; previous?: string; overwrite?: boolean }[] = [];
     const conflictPaths: string[] = [];
     let conflicts = 0;
@@ -415,7 +419,7 @@ export function projectTransfer(
       bytes += entry.size;
       if (direction === "upload") {
         const current = cloud.get(entry.path);
-        if (current) {
+        if (current && !estimating) {
           const hash = NodeCrypto.createHash("sha256");
           for await (const chunk of local.read(entry)) hash.update(chunk);
           const digest = hash.digest("hex");
@@ -497,7 +501,10 @@ export function projectTransfer(
         const results = await Promise.allSettled(pending.splice(0).map((send) => send()));
         for (const result of results) if (result.status === "rejected") throw result.reason;
       }
-      if (uploads.length > 1 || uploads.some((entry) => entry.size > 8 * 1024 * 1024))
+      if (
+        !estimating &&
+        (uploads.length > 1 || uploads.some((entry) => entry.size > 8 * 1024 * 1024))
+      )
         await archive.indexObjects(id, title);
       resetTransfer(uploads.reduce((sum, entry) => sum + entry.size, 0));
       for (const [index, entry] of uploads.entries()) {
@@ -524,12 +531,16 @@ export function projectTransfer(
           }
         }
         const sha = hash.digest("hex");
+        if (estimating && sha === cloud.get(entry.path)?.sha) continue;
+        changedFiles++;
         if (checksums.has(entry.path) && checksums.get(entry.path) !== sha)
           throw new OssSyncError({ reason: "busy" });
         cloud.set(entry.path, { path: entry.path, size: entry.size, chunks: parts, sha });
       }
       await flush();
       emit();
+      if (archive.estimate)
+        return { files: [...cloud.values()], emptyDirectories: [...directories].sort() };
       for (const path of directories) if (local.accepts(path)) await local.mkdir(path);
       resetTransfer(downloads.reduce((sum, { file }) => sum + file.size, 0));
       for (const [index, { file, previous, overwrite }] of downloads.entries()) {
@@ -559,7 +570,9 @@ export function projectTransfer(
       overwriteCount: affectedPaths.length,
       apply,
       downloads: downloads.length,
-      uploads: uploads.length,
+      get uploads() {
+        return estimating ? changedFiles : uploads.length;
+      },
       removed: extras.length + extraDirectories.length,
       signature: archive.hash(
         encode([
