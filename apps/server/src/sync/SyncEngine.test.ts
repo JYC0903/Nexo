@@ -164,7 +164,11 @@ const setup = Effect.gen(function* () {
       const { projectPreview } = yield* engine.run({ type: "projectPreview", target });
       return yield* engine.run({
         type: "projectSync",
-        target: { ...target, previewId: projectPreview!.previewId },
+        target: {
+          ...target,
+          previewId: projectPreview!.previewId,
+          ...(projectPreview?.overwrite ? { confirmOverwrite: true } : {}),
+        },
       });
     });
     const report = path.join(workspace.root, "report.md");
@@ -343,6 +347,22 @@ it.effect("fetching replaces local changes and local-only files with conflict co
     yield* fs.writeFileString(a.report, "cloud v2");
     yield* a.project("upload");
     const before = objects.size;
+    const preview = (yield* b.preview("download")).projectPreview!;
+    assert.equal(preview.overwrite?.files, 2);
+    assert.equal(
+      (yield* Effect.flip(
+        b.run({
+          type: "projectSync",
+          target: {
+            ...b.projectTarget,
+            direction: "download",
+            previewId: preview.previewId,
+          },
+        }),
+      )).reason,
+      "overwrite",
+    );
+    assert.equal(yield* fs.readFileString(b.report), "local edit");
     const fetched = yield* b.project("download");
     assert.equal(fetched.result, "downloaded");
     assert.equal(fetched.projectPreview?.conflicts, 2);
@@ -517,7 +537,7 @@ it.effect("rejects credential files and binds a verified first publish after a l
   }).pipe(Effect.provide(layer)),
 );
 
-it.effect("catches up a skipped busy thread and refuses divergent edits in either direction", () =>
+it.effect("catches up a busy thread and requires a fresh confirmation for divergent edits", () =>
   Effect.gen(function* () {
     const { a, b, objects } = yield* setup;
     yield* a.save;
@@ -537,7 +557,26 @@ it.effect("catches up a skipped busy thread and refuses divergent edits in eithe
     assert.equal((yield* Effect.flip(b.project("upload"))).reason, "remoteChanges");
     assert.deepEqual(b.messages, [message(0), message(3)]);
     assert.equal(objects.size, afterSkip);
-    assert.equal((yield* b.project("download")).result, "downloaded");
+    const preview = (yield* b.preview("download")).projectPreview!;
+    assert.equal(preview.overwrite?.threadChanges[0]?.action, "replace");
+    assert.equal(preview.overwrite?.threadChanges[0]?.messages, 1);
+    const target = {
+      ...b.projectTarget,
+      direction: "download" as const,
+      previewId: preview.previewId,
+    };
+    assert.equal((yield* Effect.flip(b.run({ type: "projectSync", target }))).reason, "overwrite");
+    b.messages.push(message(4));
+    assert.equal(
+      (yield* Effect.flip(
+        b.run({ type: "projectSync", target: { ...target, confirmOverwrite: true } }),
+      )).reason,
+      "conflict",
+    );
+    assert.deepEqual(b.messages, [message(0), message(3), message(4)]);
+    const received = yield* b.project("download");
+    assert.equal(received.result, "downloaded");
+    assert.isDefined(received.continueThreadId);
     assert.deepEqual(a.messages, b.messages);
     b.messages.push(message(2));
     yield* b.project("upload");

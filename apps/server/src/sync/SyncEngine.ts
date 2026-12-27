@@ -115,7 +115,12 @@ export const makeEngine = Effect.fn("OssSync.make")(function* (
   const persist = (state: SyncState) => saveState(deps.sql, deps.secrets, state);
   let active: ActiveTask | undefined;
   let lastResult: OssSyncTaskResult | null = null;
-  const live = (): OssSyncLive => ({ progress: active?.progress ?? null, lastResult });
+  let recentResults: readonly OssSyncTaskResult[] = [];
+  const live = (): OssSyncLive => ({
+    progress: active?.progress ?? null,
+    lastResult,
+    ...(!active ? { recentResults } : {}),
+  });
   const publish = () => {
     PubSub.publishUnsafe(changes, live());
   };
@@ -208,7 +213,10 @@ export const makeEngine = Effect.fn("OssSync.make")(function* (
           direction: target.direction,
           result: data.result === "ok" ? "unchanged" : data.result,
           finishedAt: DateTime.formatIso(yield* DateTime.now),
+          skipped: data.projectPreview.skipped,
+          ...(data.continueThreadId ? { continueThreadId: data.continueThreadId } : {}),
         };
+        recentResults = [lastResult, ...recentResults].slice(0, 20);
         publish();
       }
       const result: OssSyncSnapshot = {
@@ -216,18 +224,20 @@ export const makeEngine = Effect.fn("OssSync.make")(function* (
         projectPreview: data.projectPreview,
         result: data.result,
         lastResult,
+        ...(data.continueThreadId ? { continueThreadId: data.continueThreadId } : {}),
       };
       return action === "projectSync" ? { ...result, lastResult } : result;
     }).pipe(
       Effect.tapError((error) => {
-        if (!bound || action === "projectPreview") return Effect.void;
+        if (!bound || action === "projectPreview" || failure(error).reason === "overwrite")
+          return Effect.void;
         return persist(withProject(state, { ...bound, lastError: failure(error).reason })).pipe(
           Effect.ignore,
         );
       }),
       Effect.tapError((error) =>
         Effect.sync(() => {
-          if (action !== "projectSync") return;
+          if (action !== "projectSync" || failure(error).reason === "overwrite") return;
           lastResult = {
             projectId,
             title,
@@ -236,6 +246,7 @@ export const makeEngine = Effect.fn("OssSync.make")(function* (
             reason: failure(error).reason,
             finishedAt: DateTime.formatIso(DateTime.nowUnsafe()),
           };
+          recentResults = [lastResult, ...recentResults].slice(0, 20);
           publish();
         }),
       ),
@@ -266,6 +277,9 @@ export const makeEngine = Effect.fn("OssSync.make")(function* (
     }
     if (input.type === "clear") {
       yield* clearState(deps.sql, deps.secrets);
+      lastResult = null;
+      recentResults = [];
+      publish();
       return snapshot();
     }
     const state = yield* load();

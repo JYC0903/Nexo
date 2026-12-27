@@ -1,5 +1,5 @@
 import * as Schema from "effect/Schema";
-import { NonNegativeInt, ProjectId } from "./baseSchemas.ts";
+import { NonNegativeInt, ProjectId, ThreadId } from "./baseSchemas.ts";
 
 const field = Schema.String.check(Schema.isMaxLength(512));
 const location = { region: field, bucket: field, prefix: field, endpoint: field };
@@ -18,6 +18,7 @@ const exceededLimit = Schema.Struct({ actual: NonNegativeInt, limit: NonNegative
 export const OssProjectTarget = Schema.Struct({
   previewId: Schema.optionalKey(previewId),
   confirmLargeProject: Schema.optionalKey(Schema.Literal(true)),
+  confirmOverwrite: Schema.optionalKey(Schema.Literal(true)),
   projectId: ProjectId,
   cloudId: Schema.optionalKey(syncId),
   mode: Schema.Literals(["auto", "git", "full"]),
@@ -61,12 +62,15 @@ export const OssSyncTaskResult = Schema.Struct({
   direction: Schema.Literals(["upload", "download"]),
   result: Schema.Literals(["uploaded", "downloaded", "unchanged", "failed"]),
   reason: Schema.optionalKey(Schema.String),
+  skipped: Schema.optionalKey(NonNegativeInt),
   finishedAt: Schema.String,
+  continueThreadId: Schema.optionalKey(ThreadId),
 });
 export type OssSyncTaskResult = typeof OssSyncTaskResult.Type;
 export const OssSyncLive = Schema.Struct({
   progress: Schema.NullOr(OssProjectProgress),
   lastResult: Schema.NullOr(OssSyncTaskResult),
+  recentResults: Schema.optionalKey(Schema.Array(OssSyncTaskResult)),
 });
 export type OssSyncLive = typeof OssSyncLive.Type;
 export const OssSyncSubscribeInput = Schema.Struct({});
@@ -96,6 +100,7 @@ export const OssSyncSnapshot = Schema.Struct({
   ),
   progress: Schema.optionalKey(OssProjectProgress),
   lastResult: Schema.optionalKey(Schema.NullOr(OssSyncTaskResult)),
+  continueThreadId: Schema.optionalKey(ThreadId),
   projectBindings: Schema.optionalKey(Schema.Array(OssProjectBinding)),
   cloudProjects: Schema.optionalKey(
     Schema.Array(
@@ -132,6 +137,21 @@ export const OssSyncSnapshot = Schema.Struct({
       pendingFiles: NonNegativeInt,
       gitMismatch: Schema.Boolean,
       conflictFiles: Schema.optionalKey(Schema.Array(Schema.String).check(Schema.isMaxLength(32))),
+      overwrite: Schema.optionalKey(
+        Schema.Struct({
+          threads: NonNegativeInt,
+          threadChanges: Schema.Array(
+            Schema.Struct({
+              title: Schema.String,
+              action: Schema.Literals(["replace", "remove", "rename"]),
+              messages: NonNegativeInt,
+            }),
+          ).check(Schema.isMaxLength(12)),
+          files: NonNegativeInt,
+          filePaths: Schema.Array(Schema.String).check(Schema.isMaxLength(12)),
+          memories: NonNegativeInt,
+        }),
+      ),
     }),
   ),
   config: Schema.NullOr(Schema.Struct(location)),
@@ -146,6 +166,7 @@ export class OssSyncError extends Schema.TaggedError<OssSyncError>()("OssSyncErr
     "notFound",
     "conflict",
     "localChanges",
+    "overwrite",
     "remoteChanges",
     "size",
     "timeout",

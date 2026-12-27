@@ -250,15 +250,47 @@ export function projectTransfer(
     return result;
   }
 
+  function attachmentIndex(messages: readonly SyncMessage[]) {
+    const byId = new Map<string, ChatAttachment>();
+    for (const message of messages)
+      for (const attachment of message.attachments ?? [])
+        if (!byId.has(attachment.id)) byId.set(attachment.id, attachment);
+    return byId;
+  }
+
+  async function inspectAttachments(
+    blobs: readonly AttachmentBlob[],
+    messages: readonly SyncMessage[],
+  ) {
+    const byId = attachmentIndex(messages);
+    const changed: string[] = [];
+    const digests: Array<[string, string | null]> = [];
+    for (const blob of blobs) {
+      const attachment = byId.get(blob.id);
+      if (!attachment || !attachmentsDir) continue;
+      if (attachment.sizeBytes !== blob.size) throw bad();
+      const path = resolveAttachmentPath({ attachmentsDir, attachment });
+      if (!path) continue;
+      const existing = await readAttachmentInfo(path);
+      const digest = existing ? await attachmentDigest(path) : null;
+      digests.push([blob.id, digest]);
+      if (digest && digest !== blob.sha) changed.push(attachment.name);
+    }
+    return { changed, signature: archive.hash(encode(digests)) };
+  }
+
+  async function attachmentDigest(path: string) {
+    const hash = NodeCrypto.createHash("sha256");
+    for await (const chunk of NodeFS.createReadStream(path)) hash.update(chunk as Uint8Array);
+    return hash.digest("hex");
+  }
+
   async function downloadAttachments(
     blobs: readonly AttachmentBlob[],
     messages: readonly SyncMessage[],
     overwrite = false,
   ) {
-    const byId = new Map<string, ChatAttachment>();
-    for (const message of messages)
-      for (const attachment of message.attachments ?? [])
-        if (!byId.has(attachment.id)) byId.set(attachment.id, attachment);
+    const byId = attachmentIndex(messages);
     let written = 0;
     if (direction === "download") {
       const total = blobs.reduce((sum, blob) => sum + blob.size, 0);
@@ -273,12 +305,7 @@ export function projectTransfer(
       if (!path) continue;
       const existing = await readAttachmentInfo(path);
       if (existing) {
-        if (existing.size === blob.size) {
-          const current = NodeCrypto.createHash("sha256");
-          const stream = NodeFS.createReadStream(path);
-          for await (const chunk of stream) current.update(chunk as Uint8Array);
-          if (current.digest("hex") === blob.sha) continue;
-        }
+        if (existing.size === blob.size && (await attachmentDigest(path)) === blob.sha) continue;
         if (!overwrite) throw conflict();
       }
       progress("download", index + 1, blobs.length, attachment.name);
@@ -344,6 +371,8 @@ export function projectTransfer(
         bytes: 0,
         conflicts: 0,
         conflictPaths: [] as string[],
+        overwritePaths: [] as string[],
+        overwriteCount: 0,
         apply: async () => ({ files: [], emptyDirectories: [] }),
         downloads: 0,
         uploads: 0,
@@ -514,11 +543,20 @@ export function projectTransfer(
       const files = direction === "download" ? [...cloud.values()] : [...cloud.values()];
       return { files, emptyDirectories: [...directories].sort() };
     }
+    const affectedPaths = overwrite
+      ? [
+          ...downloads.filter(({ file }) => entries.has(file.path)).map(({ file }) => file.path),
+          ...extras.map(({ path }) => path),
+          ...extraDirectories,
+        ]
+      : [];
     return {
       count,
       bytes,
       conflicts,
       conflictPaths,
+      overwritePaths: affectedPaths.slice(0, 12),
+      overwriteCount: affectedPaths.length,
       apply,
       downloads: downloads.length,
       uploads: uploads.length,
@@ -540,6 +578,7 @@ export function projectTransfer(
     writeThread,
     planFiles,
     uploadAttachments,
+    inspectAttachments,
     downloadAttachments,
     stopTransfer,
     writeNotes: (bytes: Uint8Array) => put(memoryPath, bytes),

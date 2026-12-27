@@ -534,10 +534,20 @@ it.effect(
       };
       const fetchRename = Effect.gen(function* () {
         const preview = yield* syncProject(deps, stale, target, true);
+        const overwrite = "overwrite" in preview.projectPreview && preview.projectPreview.overwrite;
+        if (overwrite) {
+          assert.deepEqual(overwrite.threadChanges, [
+            { title: "First", action: "rename", messages: 0 },
+          ]);
+        }
         return yield* syncProject(
           deps,
           stale,
-          { ...target, previewId: preview.projectPreview.previewId },
+          {
+            ...target,
+            previewId: preview.projectPreview.previewId,
+            ...(overwrite ? { confirmOverwrite: true } : {}),
+          },
           false,
         );
       });

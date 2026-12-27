@@ -19,6 +19,7 @@ import {
   createArchive,
   historyId,
   sameMessageCore,
+  sameSyncMessage,
   sameSyncMessages,
   sha,
   type ArchiveStore,
@@ -368,6 +369,70 @@ type Plan = {
   readonly alreadyUploaded: boolean;
 };
 
+type Overwrite = NonNullable<NonNullable<OssSyncSnapshot["projectPreview"]>["overwrite"]>;
+
+const inspectOverwrite = Effect.fn("OssSync.inspectOverwrite")(function* (
+  scan: Scanned,
+  plan: Plan,
+) {
+  const messages = new Map<string, readonly SyncMessage[]>();
+  const threadChanges: Array<Overwrite["threadChanges"][number]> = [];
+  let threads = 0;
+  let memories = scan.notes.changes.filter((change) => change.before).length;
+  for (const [key, local] of scan.available) {
+    if (scan.skipped.has(key)) continue;
+    const row = scan.rows.get(key);
+    const cloud = row ? yield* io(() => scan.transfer.messages(row, local.messages)) : [];
+    messages.set(key, cloud);
+    let prefix = 0;
+    while (
+      prefix < local.messages.length &&
+      prefix < cloud.length &&
+      sameSyncMessage(local.messages[prefix]!, cloud[prefix])
+    )
+      prefix++;
+    const changed = local.messages.length - prefix;
+    const action = !row
+      ? "remove"
+      : changed
+        ? "replace"
+        : local.title !== row.title
+          ? "rename"
+          : null;
+    if (action) {
+      threads++;
+      if (threadChanges.length < 12)
+        threadChanges.push({ title: local.title, action, messages: changed });
+    }
+    const notePlan = scan.threadPlans.get(key);
+    const resetsThread =
+      !row ||
+      local.messages.length > cloud.length ||
+      !local.messages.every((message, index) => sameMessageCore(message, cloud[index]!));
+    memories += resetsThread
+      ? (scan.noteInputs.find(([id]) => id === key)?.[1].length ?? 0)
+      : (notePlan?.changes.filter((change) => change.before).length ?? 0);
+  }
+  // Existing attachment bytes can change independently of the conversation metadata.
+  if (scan.remote?.attachments?.length)
+    for (const [key, row] of scan.rows)
+      if (!scan.skipped.has(key) && !messages.has(key))
+        messages.set(key, yield* io(() => scan.transfer.messages(row, [])));
+  const attachments = yield* io(() =>
+    scan.transfer.inspectAttachments(scan.remote?.attachments ?? [], [...messages.values()].flat()),
+  );
+  const files = plan.filePlan.overwriteCount + attachments.changed.length;
+  const filePaths = [...plan.filePlan.overwritePaths, ...attachments.changed].slice(0, 12);
+  return {
+    messages,
+    attachmentSignature: attachments.signature,
+    impact:
+      threads || files || memories
+        ? { threads, threadChanges, files, filePaths, memories }
+        : undefined,
+  };
+});
+
 function sameNotes(
   a: ReadonlyArray<{ id: string; scope: string; text: string; pinned: boolean; status: string }>,
   b: ReadonlyArray<{ id: string; scope: string; text: string; pinned: boolean; status: string }>,
@@ -540,6 +605,7 @@ const planProject = Effect.fn("OssSync.plan")(function* (
 
 type Applied = {
   readonly downloaded: boolean;
+  readonly continueThreadId?: ThreadId;
   readonly resources: {
     readonly files: ProjectData["files"];
     readonly emptyDirectories: string[];
@@ -553,6 +619,7 @@ const applyProject = Effect.fn("OssSync.apply")(function* (
   scan: Scanned,
   plan: Plan,
   report?: (progress: OssProjectProgress) => void,
+  inspected?: ReadonlyMap<string, readonly SyncMessage[]>,
 ) {
   const { direction } = plan;
   let downloaded =
@@ -564,6 +631,11 @@ const applyProject = Effect.fn("OssSync.apply")(function* (
   let processed = 0;
   const cloudMessages: SyncMessage[] = [];
   const uploadMessages: SyncMessage[] = [];
+  let latest: { threadId: ThreadId; at: number } | undefined;
+  const recordThread = (threadId: ThreadId, messages: readonly SyncMessage[]) => {
+    const at = Date.parse(messages.at(-1)?.createdAt ?? "") || 0;
+    if (!latest || at > latest.at) latest = { threadId, at };
+  };
   const syncThread = (input: Parameters<typeof deps.threads.apply>[0]) =>
     deps.threads.apply(input).pipe(Effect.mapError(() => fail("conflict")));
   const clearThreadNotes = Effect.fn("OssSync.clearThreadNotes")(function* (threadId: ThreadId) {
@@ -599,7 +671,9 @@ const applyProject = Effect.fn("OssSync.apply")(function* (
         entry.title !== here.title)
     )
       return yield* fail("busy");
-    const there = other ? yield* io(() => scan.transfer.messages(other, messages)) : [];
+    const there =
+      inspected?.get(key) ??
+      (other ? yield* io(() => scan.transfer.messages(other, messages)) : []);
     cloudMessages.push(...there);
     if (direction === "download" && scan.overwrite) {
       if (!other) {
@@ -628,6 +702,7 @@ const applyProject = Effect.fn("OssSync.apply")(function* (
             threadId: entry.threadId,
           });
           downloaded = true;
+          recordThread(threadId, there);
         }
       } else if (entry) {
         yield* clearThreadNotes(entry.threadId);
@@ -648,6 +723,7 @@ const applyProject = Effect.fn("OssSync.apply")(function* (
         });
         scan.threadPlans.set(key, notePlan);
         downloaded = true;
+        recordThread(threadId, there);
       } else {
         threadId = yield* syncThread({
           projectId: scan.projectId,
@@ -657,6 +733,7 @@ const applyProject = Effect.fn("OssSync.apply")(function* (
           baseCount: 0,
         });
         downloaded = true;
+        recordThread(threadId, there);
       }
       if (!threadId) return yield* fail("conflict");
       scan.rows.set(key, other);
@@ -702,6 +779,7 @@ const applyProject = Effect.fn("OssSync.apply")(function* (
         ...(history.applyRepair ? { repair: history.applyRepair } : {}),
         ...(entry ? { threadId: entry.threadId } : {}),
       });
+      recordThread(threadId, there);
     } else if (
       history.messages.length > messages.length ||
       history.messages.length > there.length
@@ -738,6 +816,7 @@ const applyProject = Effect.fn("OssSync.apply")(function* (
   }
   return {
     downloaded,
+    ...(latest ? { continueThreadId: latest.threadId } : {}),
     resources: {
       ...resources,
       ...(attachments?.length ? { attachments } : {}),
@@ -876,26 +955,39 @@ export const syncProject = Effect.fn("OssSync.project")(function* (
   report?: (progress: OssProjectProgress) => void,
 ) {
   const scan = yield* scanProject(deps, state, target, report);
-  if (!preview && target.previewId !== scan.previewId) return yield* fail("conflict");
+  if (preview && target.confirmLargeProject && target.previewId !== scan.previewId)
+    return yield* fail("conflict");
+  if (!preview && !scan.overwrite && target.previewId !== scan.previewId)
+    return yield* fail("conflict");
   // Planning an incremental transfer can read every local byte. Ask before that work.
-  if (scan.files.overLimit) {
+  if (scan.files.overLimit && !target.confirmLargeProject) {
     if (preview)
       return {
         projectPreview: { ...scan.projectPreview, overLimit: scan.files.overLimit },
         result: "ok" as const,
       };
-    if (!target.confirmLargeProject) return yield* fail("size");
+    return yield* fail("size");
   }
   const plan = yield* planProject(deps, scan, report);
+  const inspected = scan.overwrite ? yield* inspectOverwrite(scan, plan) : undefined;
+  const previewId = inspected
+    ? scan.archive.hash(
+        encode([scan.previewId, plan.filePlan.signature, inspected.attachmentSignature]),
+      )
+    : scan.previewId;
   const projectPreview = {
     ...scan.projectPreview,
+    previewId,
     files: plan.filePlan.count,
     bytes: plan.filePlan.bytes,
     conflicts: plan.conflicts,
     pendingFiles: plan.direction === "upload" ? plan.filePlan.uploads : plan.filePlan.downloads,
     ...(plan.filePlan.conflictPaths.length ? { conflictFiles: plan.filePlan.conflictPaths } : {}),
+    ...(inspected?.impact ? { overwrite: inspected.impact } : {}),
   };
   if (preview) return { projectPreview, result: "ok" as const };
+  if (target.previewId !== previewId) return yield* fail("conflict");
+  if (inspected?.impact && !target.confirmOverwrite) return yield* fail("overwrite");
   if (plan.alreadyUploaded && scan.head) {
     for (const key of scan.keys) {
       if (scan.skipped.has(key)) continue;
@@ -915,8 +1007,13 @@ export const syncProject = Effect.fn("OssSync.project")(function* (
     const link = yield* saveLink(deps, scan, applied, scan.head.revision);
     return { projectPreview, result: "unchanged" as const, link };
   }
-  const applied = yield* applyProject(deps, scan, plan, report);
+  const applied = yield* applyProject(deps, scan, plan, report, inspected?.messages);
   const published = yield* publishProject(deps, scan, applied, report);
   const link = yield* saveLink(deps, scan, applied, published.revision);
-  return { projectPreview, result: published.result, link };
+  return {
+    projectPreview,
+    result: published.result,
+    link,
+    continueThreadId: applied.continueThreadId,
+  };
 });

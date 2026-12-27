@@ -92,7 +92,7 @@ export const sameAttachments = (
 };
 export const sameMessageCore = (a: SyncMessage, b: SyncMessage | undefined) =>
   a.role === b?.role && a.createdAt === b?.createdAt && a.text === b?.text;
-const sameSyncMessage = (a: SyncMessage, b: SyncMessage | undefined) =>
+export const sameSyncMessage = (a: SyncMessage, b: SyncMessage | undefined) =>
   sameMessageCore(a, b) && sameAttachments(a.attachments, b?.attachments);
 export const sameSyncMessages = (a: readonly SyncMessage[], b: readonly SyncMessage[]) =>
   a.length === b.length && a.every((message, index) => sameSyncMessage(message, b[index]));
