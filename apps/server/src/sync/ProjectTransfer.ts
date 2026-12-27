@@ -23,7 +23,6 @@ type Archive = ReturnType<typeof projectArchive>;
 const bad = () => new OssSyncError({ reason: "response" });
 const conflict = () => new OssSyncError({ reason: "conflict" });
 const busy = () => new OssSyncError({ reason: "busy" });
-const sensitive = () => new OssSyncError({ reason: "sensitive" });
 const decodeNotes = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Array(syncNote)));
 const decodePage = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Array(syncMessage)));
 export const encode = (data: unknown) => Buffer.from(JSON.stringify(data));
@@ -222,7 +221,6 @@ export function projectTransfer(
           }
           if (!offset) break;
           const chunk = buffer.subarray(0, offset);
-          if (credentials.some((key) => key && chunk.includes(key))) throw sensitive();
           total += offset;
           whole.update(chunk);
           chunks.push(await archive.putAttachment(id, title, chunk));
@@ -512,13 +510,7 @@ export function projectTransfer(
         const hash = NodeCrypto.createHash("sha256");
         const parts: string[] = [];
         const known = new Set(cloud.get(entry.path)?.chunks);
-        const overlap = Math.max(...credentials.map((c) => Buffer.byteLength(c))) - 1;
-        let tail = Buffer.alloc(0);
         for await (const chunk of local.read(entry)) {
-          const boundary = Buffer.concat([tail, chunk.subarray(0, overlap)]);
-          if (credentials.some((key) => chunk.includes(key) || boundary.includes(key)))
-            throw new OssSyncError({ reason: "sensitive" });
-          tail = Buffer.from(chunk.subarray(-overlap));
           hash.update(chunk);
           const digest = archive.hash(chunk);
           parts.push(digest);

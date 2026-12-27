@@ -75,8 +75,6 @@ type Scanned = {
   readonly git: string;
   readonly gitMismatch: boolean;
   readonly nestedRoots: readonly string[];
-  readonly credentials: readonly string[];
-  readonly sensitive: (value: string) => boolean;
   readonly transfer: ReturnType<typeof projectTransfer>;
   readonly scope: { readonly projectId: ProjectId };
   readonly items: readonly MemoryItem[];
@@ -156,17 +154,22 @@ const scanProject = Effect.fn("OssSync.scan")(function* (
   )
     return yield* fail("conflict");
   const nestedRoots = projects.filter((p) => p !== local).map((p) => p.workspaceRoot);
-  const files = yield* io(() => projectFiles(root, remote?.mode ?? target.mode, nestedRoots));
+  const files = yield* io(() =>
+    projectFiles(root, remote?.mode ?? target.mode, nestedRoots, direction),
+  );
   const git = yield* io(() => gitState(root));
   // An upload publishes the local Git state, so a mismatch only matters when fetching.
   const gitMismatch = direction === "download" ? Boolean(remote?.git && remote.git !== git) : false;
-  const credentials = [config.accessKeyId, config.accessKeySecret, config.recoveryKey];
+  const credentials =
+    direction === "download"
+      ? [config.accessKeyId, config.accessKeySecret, config.recoveryKey]
+      : [];
   const sensitive = (value: string) => credentials.some((key) => value.includes(key));
   if (
-    sensitive(title) ||
-    (direction === "upload" && sensitive(root)) ||
-    files.entries.some((f) => sensitive(f.path)) ||
-    files.emptyDirectories.some(sensitive)
+    direction === "download" &&
+    (sensitive(title) ||
+      files.entries.some((f) => sensitive(f.path)) ||
+      files.emptyDirectories.some(sensitive))
   )
     return yield* fail("sensitive");
   const transfer = projectTransfer(
@@ -195,7 +198,10 @@ const scanProject = Effect.fn("OssSync.scan")(function* (
         : planNotes(items, prior, incoming, bound?.links ?? {}),
     catch: () => fail("conflict"),
   });
-  if (notes.notes.some((note) => isSensitiveMemory(note.text) || sensitive(note.text)))
+  if (
+    direction === "download" &&
+    notes.notes.some((note) => isSensitiveMemory(note.text) || sensitive(note.text))
+  )
     return yield* fail("sensitive");
   const rows = new Map<string, ProjectData["threads"][number]>(
     remote?.threads.map((t) => [t.id, t]),
@@ -276,7 +282,10 @@ const scanProject = Effect.fn("OssSync.scan")(function* (
           : planNotes(localNotes, original, incomingNotes, previous?.links ?? {}),
       catch: () => fail("conflict"),
     });
-    if (plan.notes.some((n) => sensitive(n.text) || isSensitiveMemory(n.text)))
+    if (
+      direction === "download" &&
+      plan.notes.some((n) => sensitive(n.text) || isSensitiveMemory(n.text))
+    )
       return yield* fail("sensitive");
     threadMemories += (pullOnly ? incomingNotes : plan.notes).filter(
       (n) => n.status === "active",
@@ -342,8 +351,6 @@ const scanProject = Effect.fn("OssSync.scan")(function* (
     git,
     gitMismatch,
     nestedRoots,
-    credentials,
-    sensitive,
     transfer,
     scope,
     items,

@@ -465,6 +465,7 @@ export async function projectFiles(
   root: string,
   mode: "auto" | "git" | "full",
   nestedRoots: readonly string[],
+  direction: "upload" | "download" = "download",
 ) {
   return localIO(async () => {
     const { base } = await workspace(root, []);
@@ -578,10 +579,8 @@ export async function projectFiles(
       if (!source || entry.size !== source.info.size) throw fail("invalid");
       try {
         await verifyIndex();
-        yield* scannedProjectText(
-          entry.path,
-          readChunks(source.file, source.info, projectChunkSize),
-        );
+        const chunks = readChunks(source.file, source.info, projectChunkSize);
+        yield* direction === "upload" ? chunks : scannedProjectText(entry.path, chunks);
         await verifyIndex();
       } catch (error) {
         if (isSyncError(error)) throw error;

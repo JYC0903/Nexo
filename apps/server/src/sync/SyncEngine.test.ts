@@ -227,7 +227,7 @@ it.effect(
         (yield* Effect.flip(a.run({ type: "projectSync", target: confirmed }))).reason,
         "conflict",
       );
-      assert.equal((yield* Effect.flip(a.preview("upload"))).reason, "sensitive");
+      assert.equal((yield* a.preview("upload")).projectPreview?.pendingFiles, 2);
       assert.equal(objects.size, 0);
       yield* fs.remove(sensitive);
       const stored = () => [...objects.values()].reduce((sum, data) => sum + data.byteLength, 0);
@@ -543,25 +543,30 @@ it.effect("drains bounded uploads before failure and resumes only missing chunks
   }).pipe(Effect.provide(layer)),
 );
 
-it.effect("rejects credential files and binds a verified first publish after a lost response", () =>
-  Effect.gen(function* () {
-    const { a, b, fs, faults, objects } = yield* setup;
-    yield* a.save;
-    yield* fs.writeFileString(a.report, config.recoveryKey);
-    assert.equal((yield* Effect.flip(a.project("upload"))).reason, "sensitive");
-    assert.equal(objects.size, 0);
-    yield* fs.writeFileString(a.report, "safe");
-    faults.timeout = true;
-    const first = yield* a.project("upload");
-    assert.equal(first.result, "uploaded");
-    assert.lengthOf(first.projectBindings!, 1);
-    const size = objects.size;
-    assert.equal((yield* a.project("upload")).result, "unchanged");
-    assert.equal(objects.size, size);
-    yield* b.run({ type: "save", config: { ...config, recoveryKey: "b".repeat(64) } });
-    assert.equal((yield* Effect.flip(b.project("upload"))).reason, "key");
-    assert.equal(objects.size, size);
-  }).pipe(Effect.provide(layer)),
+it.effect(
+  "allows credential-like content on upload but still checks downloads and recovery keys",
+  () =>
+    Effect.gen(function* () {
+      const { a, b, fs, faults, objects } = yield* setup;
+      yield* a.save;
+      yield* fs.writeFileString(a.report, "token: " + config.recoveryKey);
+      faults.timeout = true;
+      const first = yield* a.project("upload");
+      assert.equal(first.result, "uploaded");
+      assert.lengthOf(first.projectBindings!, 1);
+      const size = objects.size;
+      assert.equal((yield* a.project("upload")).result, "unchanged");
+      assert.equal(objects.size, size);
+      yield* b.save;
+      assert.equal(
+        (yield* Effect.flip(b.project("download", first.projectBindings![0]!.cloudId))).reason,
+        "sensitive",
+      );
+      assert.isFalse(yield* fs.exists(b.report));
+      yield* b.run({ type: "save", config: { ...config, recoveryKey: "b".repeat(64) } });
+      assert.equal((yield* Effect.flip(b.project("upload"))).reason, "key");
+      assert.equal(objects.size, size);
+    }).pipe(Effect.provide(layer)),
 );
 
 it.effect("catches up a busy thread and requires a fresh confirmation for divergent edits", () =>
@@ -836,7 +841,7 @@ it.effect("syncs chat attachments unencrypted and restores them on the other dev
     const attachmentId = ChatAttachmentId.make(
       "office-thread-0b7b69e7-a1ae-4851-b578-db7106ffc64f",
     );
-    const bytes = "unencrypted attachment bytes";
+    const bytes = "unencrypted attachment bytes " + config.accessKeyId;
     yield* fs.writeFileString(path.join(a.attachmentsDir, `${attachmentId}.png`), bytes);
     a.messages.push({
       ...message(0),
