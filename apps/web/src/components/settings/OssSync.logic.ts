@@ -18,30 +18,73 @@ export async function confirmProjectSync(
   title: string,
   preview: NonNullable<OssSyncSnapshot["projectPreview"]>,
   gt: ReturnType<typeof useGT>,
+  run?: RunOssSync,
+  onError?: Parameters<RunOssSync>[1],
 ): Promise<OssProjectTarget | null> {
-  const next = { ...target, previewId: preview.previewId };
-  if (!preview.overLimit) return next;
-  const { files, bytes, entries } = preview.overLimit;
-  const lines = [
-    target.direction === "upload"
-      ? gt`Upload “${{ title }}” above the default limits this time?`
-      : gt`Fetch “${{ title }}” above the default limits this time?`,
-  ];
-  if (files)
-    lines.push(gt`Local files: ${{ actual: files.actual }} (limit ${{ limit: files.limit }})`);
-  if (bytes)
+  let next = { ...target, previewId: preview.previewId };
+  if (preview.overLimit) {
+    const { files, bytes, entries } = preview.overLimit;
+    const lines = [
+      target.direction === "upload"
+        ? gt`Upload “${{ title }}” above the default limits this time?`
+        : gt`Fetch “${{ title }}” above the default limits this time?`,
+    ];
+    if (files)
+      lines.push(gt`Local files: ${{ actual: files.actual }} (limit ${{ limit: files.limit }})`);
+    if (bytes)
+      lines.push(
+        gt`Local size: ${{ actual: projectSize(bytes.actual) }} (limit ${{ limit: projectSize(bytes.limit) }})`,
+      );
+    if (entries)
+      lines.push(
+        gt`Scanned entries: ${{ actual: entries.actual }} (limit ${{ limit: entries.limit }})`,
+      );
     lines.push(
-      gt`Local size: ${{ actual: projectSize(bytes.actual) }} (limit ${{ limit: projectSize(bytes.limit) }})`,
+      gt`Large projects may take longer and incur OSS charges. Cancel to skip this project.`,
     );
-  if (entries)
-    lines.push(
-      gt`Scanned entries: ${{ actual: entries.actual }} (limit ${{ limit: entries.limit }})`,
-    );
-  lines.push(
-    gt`Large projects may take longer and incur OSS charges. Cancel to skip this project.`,
-  );
-  if (!(await requestConfirmDialog(lines.join("\n")))) return null;
-  return { ...next, confirmLargeProject: true };
+    if (!(await requestConfirmDialog(lines.join("\n")))) return null;
+    next = { ...next, confirmLargeProject: true };
+    if (target.direction === "download") {
+      const detailed = (await run?.({ type: "projectPreview", target: next }, onError))
+        ?.projectPreview;
+      if (!detailed || detailed.overLimit) return null;
+      preview = detailed;
+      next = { ...next, previewId: detailed.previewId };
+    }
+  }
+  const impact = preview.overwrite;
+  if (!impact) return next;
+  const lines = [gt`Fetch cloud data and replace local data in “${{ title }}”?`];
+  if (impact.threads) {
+    lines.push("", gt`Affected conversations: ${{ count: impact.threads }}`);
+    for (const entry of impact.threadChanges) {
+      const name = entry.title.replace(/\s+/g, " ").slice(0, 160);
+      const count = entry.messages;
+      lines.push(
+        entry.action === "remove"
+          ? gt`Remove “${{ name }}” (${{ count }} local messages)`
+          : entry.action === "rename"
+            ? gt`Rename “${{ name }}”`
+            : gt`Replace history in “${{ name }}” (${{ count }} local messages affected)`,
+      );
+    }
+    const more = impact.threads - impact.threadChanges.length;
+    if (more > 0) lines.push(gt`And ${{ more }} more`);
+  }
+  if (impact.files) {
+    lines.push("", gt`Affected files, folders or attachments: ${{ count: impact.files }}`);
+    lines.push(...impact.filePaths.map((path) => path.replace(/\s+/g, " ").slice(0, 180)));
+    const more = impact.files - impact.filePaths.length;
+    if (more > 0) lines.push(gt`And ${{ more }} more`);
+  }
+  if (impact.memories) lines.push("", gt`Affected memories: ${{ count: impact.memories }}`);
+  lines.push("", gt`Cancel to keep local data. If needed, back up your work before fetching.`);
+  return (await requestConfirmDialog(lines.join("\n"), {
+    variant: "destructive",
+    initialFocus: "cancel",
+  }))
+    ? { ...next, confirmOverwrite: true }
+    : null;
 }
 
 // Do not surface raw command errors, including errors from the storage provider.
@@ -59,6 +102,8 @@ export function syncFailure(reason: unknown, gt: ReturnType<typeof useGT>) {
       return gt`Refresh and check for changes. Unlink all projects and threads before changing the sync location or recovery key.`;
     case "localChanges":
       return gt`This computer has changes that were not uploaded. Upload them from Local projects first, or discard them before fetching.`;
+    case "overwrite":
+      return gt`Run the fetch check again and review what will change on this device.`;
     case "remoteChanges":
       return gt`The cloud has changes this computer hasn't fetched. Back up local work first. Fetching from Cloud projects will overwrite unuploaded changes, including conversations.`;
     case "size":

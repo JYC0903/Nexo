@@ -6,6 +6,8 @@ import type {
   OssProjectProgress,
 } from "@t3tools/contracts";
 import { useGT } from "gt-react";
+import { Link } from "@tanstack/react-router";
+import { CloudIcon } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
 import { useStableCallback } from "~/hooks/useStableCallback";
@@ -19,7 +21,9 @@ import { OssSyncConnection } from "./OssSyncConnection";
 import { OssSyncProjects } from "./OssSyncProjects";
 import { SettingsPageContainer, SettingsSection } from "./settingsLayout";
 
-export function OssSyncSettings() {
+type View = "connection" | "manager" | "local";
+
+export function OssSyncSettings({ view = "connection" }: { view?: View }) {
   const gt = useGT();
   const environmentId = useOssSyncEnvironment();
   return (
@@ -29,13 +33,13 @@ export function OssSyncSettings() {
           {gt`Sync requires permission to edit settings and manage threads on this machine.`}
         </p>
       ) : (
-        <OssSyncPanel key={environmentId} environmentId={environmentId} />
+        <OssSyncPanel key={environmentId} environmentId={environmentId} view={view} />
       )}
     </SettingsPageContainer>
   );
 }
 
-function OssSyncPanel({ environmentId }: { environmentId: EnvironmentId }) {
+function OssSyncPanel({ environmentId, view }: { environmentId: EnvironmentId; view: View }) {
   const gt = useGT();
   const projects = useProjects().filter(
     (project) =>
@@ -135,17 +139,29 @@ function OssSyncPanel({ environmentId }: { environmentId: EnvironmentId }) {
 
   return (
     <>
-      <OssSyncConnection
-        saved={snapshot.config}
-        linked={!!snapshot.projectBindings?.length}
-        editing={editing}
-        onEdit={(next) => {
-          setNotice(null);
-          setEditing(next);
-        }}
-        pending={pending}
-        run={run}
-      />
+      {view === "connection" ? (
+        <OssSyncConnection
+          saved={snapshot.config}
+          linked={!!snapshot.projectBindings?.length}
+          editing={editing}
+          onEdit={(next) => {
+            setNotice(null);
+            setEditing(next);
+          }}
+          pending={pending}
+          run={run}
+        />
+      ) : !snapshot.config ? (
+        <div className="mx-auto flex max-w-sm flex-col items-center gap-4 py-12 text-center">
+          <CloudIcon aria-hidden className="size-9 text-muted-foreground" />
+          <h2 className="text-base font-semibold">{gt`Sync projects`}</h2>
+          <p className="text-sm text-muted-foreground">{gt`Connect this device to OSS before syncing projects.`}</p>
+          <Button render={<Link to="/settings/sync" />} size="sm">{gt`Configure OSS`}</Button>
+        </div>
+      ) : null}
+      {view === "connection" && snapshot.config && !editing && (
+        <Link to="/sync" className="text-sm text-primary hover:underline">{gt`Manage sync`}</Link>
+      )}
       {feedback}
       {progress && !editing && (
         <ProjectProgress
@@ -154,8 +170,9 @@ function OssSyncPanel({ environmentId }: { environmentId: EnvironmentId }) {
           title={progress.title ?? projects.find((p) => p.id === progress.projectId)?.title}
         />
       )}
-      {snapshot.config && !editing && snapshot.projectBindings ? (
+      {view !== "connection" && snapshot.config && !editing && snapshot.projectBindings ? (
         <OssSyncProjects
+          initialTab={view === "manager" ? "pending" : "local"}
           environmentId={environmentId}
           projects={projects}
           bindings={snapshot.projectBindings}

@@ -14,7 +14,13 @@ import { useEffect, useRef, useState } from "react";
 import { requestConfirmDialog } from "~/confirmDialog";
 import { useClientSettings } from "~/hooks/useSettings";
 import { useQuietThreadShells } from "~/state/entities";
-import { ossSync, useOssSyncLive } from "~/state/ossSync";
+import {
+  ossSync,
+  useOssSyncChangedProjects,
+  useOssSyncLive,
+  useOssSyncOverview,
+} from "~/state/ossSync";
+import { ProjectSyncControl, projectSyncState } from "./ProjectSyncControl";
 import { formatDateTimeTimestamp } from "~/timestampFormat";
 
 import { Button } from "../ui/button";
@@ -31,6 +37,89 @@ type ProjectProps = {
   run: RunOssSync;
   onReset: () => void;
 };
+
+function PendingSync({
+  environmentId,
+  projects,
+  onCloud,
+}: {
+  environmentId: EnvironmentId;
+  projects: readonly EnvironmentProject[];
+  onCloud: () => void;
+}) {
+  const gt = useGT();
+  const overview = useOssSyncOverview(environmentId);
+  const changed = useOssSyncChangedProjects(environmentId);
+  const { progress, recentResults } = useOssSyncLive(environmentId);
+  const bindings = overview.data?.status.projectBindings ?? [];
+  const cloud = overview.data?.cloud;
+  const linked = new Set(bindings.map((binding) => binding.cloudId));
+  const unlinked = cloud?.filter((project) => !linked.has(project.cloudId)).length ?? 0;
+  const rows = projects.flatMap((project) => {
+    const binding = bindings.find((item) => item.projectId === project.id);
+    const result = recentResults?.find((item) => item.projectId === project.id);
+    const state = projectSyncState({
+      binding,
+      localChanges: changed.has(project.id),
+      cloudProjects: cloud,
+      busy: progress?.projectId === project.id,
+      failed: result?.result === "failed",
+    });
+    if (state === "quiet" || state === "unlinked" || state === "unknown") return [];
+    return [{ project, state } as const];
+  });
+  const labels = {
+    busy: gt`Sync in progress`,
+    failed: gt`Sync needs attention`,
+    missing: gt`Cloud copy not found`,
+    skipped: gt`Some conversations were skipped`,
+    upload: gt`Local conversations to upload`,
+    download: gt`Cloud changes to fetch`,
+    both: gt`Changes on both sides`,
+  };
+  const checked = overview.data?.checkedAt;
+  return (
+    <div className="space-y-3 text-sm">
+      <div className="flex flex-wrap items-center justify-between gap-1 text-xs text-muted-foreground">
+        <span role="status">
+          {overview.checking
+            ? gt`Checking cloud status…`
+            : checked
+              ? gt`Cloud checked ${{ time: new Date(checked).toLocaleString() }}`
+              : gt`Could not check cloud status. Refresh to try again.`}
+        </span>
+        <Button
+          size="sm"
+          variant="ghost"
+          disabled={overview.checking || !!progress}
+          onClick={overview.refresh}
+        >
+          <RefreshIcon refreshing={overview.checking} /> {gt`Refresh`}
+        </Button>
+      </div>
+      {rows.map(({ project, state }) => (
+        <div key={project.id} className="flex items-center justify-between gap-3 border-b pb-3">
+          <div className="min-w-0">
+            <p className="truncate font-medium">{project.title}</p>
+            <p className="text-xs text-muted-foreground">{labels[state]}</p>
+          </div>
+          <ProjectSyncControl
+            environmentId={environmentId}
+            projectId={project.id}
+            title={project.title}
+          />
+        </div>
+      ))}
+      {!rows.length && checked && <p>{gt`No known conversation updates`}</p>}
+      {unlinked > 0 && (
+        <Button variant="outline" size="sm" disabled={!!progress} onClick={onCloud}>
+          {gt`Unlinked cloud projects (${{ count: unlinked }})`}
+        </Button>
+      )}
+      <p className="text-xs text-muted-foreground">{gt`Files and memories are checked before a transfer.`}</p>
+    </div>
+  );
+}
 
 type BatchRow = {
   id: ProjectId;
@@ -131,15 +220,18 @@ function BatchPanel({
 export function OssSyncProjects({
   projects,
   bindings,
+  initialTab,
   ...props
 }: ProjectProps & {
   projects: readonly EnvironmentProject[];
   bindings: readonly OssProjectBinding[];
+  initialTab: "pending" | "local";
 }) {
   const gt = useGT();
   const timestampFormat = useClientSettings((settings) => settings.timestampFormat);
   const { environmentId, run, onReset, pending } = props;
   const [cloudVersion, setCloudVersion] = useState(0);
+  const [tab, setTab] = useState<"pending" | "local" | "cloud" | "history">(initialTab);
   const [cloudBusy, setCloudBusy] = useState(false);
   const [checked, setChecked] = useState<ReadonlySet<ProjectId>>(
     () => new Set(bindings.map((binding) => binding.projectId)),
@@ -226,6 +318,7 @@ export function OssSyncProjects({
   const actionLabel = gt`Upload selected projects (${{ count: selectedProjects.length }})`;
 
   async function changeSource(fetchCloud: boolean) {
+    setTab(fetchCloud ? "cloud" : "local");
     onReset();
     setBatch(null);
     setCloudVersion((version) => version + 1);
@@ -356,20 +449,29 @@ export function OssSyncProjects({
       <div className="space-y-4 p-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <ToggleGroup
+            className="max-w-full flex-wrap"
             aria-label={gt`Sync projects`}
-            value={[fromCloud ? "cloud" : "local"]}
+            value={[tab]}
             onValueChange={(values) => {
               const next = values[0];
-              if (next === "cloud" && !fromCloud) void changeSource(true);
-              else if (next === "local" && fromCloud) void changeSource(false);
+              if (next === "cloud") void changeSource(true);
+              else if (next === "local") void changeSource(false);
+              else if (next === "pending" || next === "history") {
+                onReset();
+                setTab(next);
+                setCloud(null);
+                setBatch(null);
+              }
             }}
           >
+            <Toggle value="pending" disabled={busy}>{gt`Pending sync`}</Toggle>
             <Toggle value="local" disabled={busy}>
               {gt`Local projects`}
             </Toggle>
             <Toggle value="cloud" disabled={busy}>
               {gt`Cloud projects`}
             </Toggle>
+            <Toggle value="history" disabled={busy}>{gt`Sync history`}</Toggle>
           </ToggleGroup>
           {fromCloud && (
             <Button
@@ -383,7 +485,40 @@ export function OssSyncProjects({
             </Button>
           )}
         </div>
-        {fromCloud ? (
+        {tab === "pending" ? (
+          <PendingSync
+            environmentId={environmentId}
+            projects={projects}
+            onCloud={() => void changeSource(true)}
+          />
+        ) : tab === "history" ? (
+          <div className="space-y-3 text-sm">
+            <p className="text-xs text-muted-foreground">{gt`Last 20 transfers since the service started.`}</p>
+            {!live.recentResults?.length && <p>{gt`No transfers yet.`}</p>}
+            {live.recentResults?.map((item) => (
+              <div
+                key={item.projectId + item.finishedAt}
+                className="space-y-1 border-b pb-3 wrap-anywhere"
+              >
+                <p className="font-medium">
+                  {item.title} · {item.direction === "download" ? gt`Fetch from cloud` : gt`Upload`}
+                </p>
+                <p className="text-xs text-muted-foreground">
+                  {formatDateTimeTimestamp(item.finishedAt, timestampFormat)}
+                </p>
+                {item.result === "failed" ? (
+                  <p className="text-error">{syncFailure(item.reason, gt)}</p>
+                ) : (
+                  <p>
+                    {item.skipped
+                      ? gt`Conversations skipped: ${{ count: item.skipped }}. Try again after active turns finish.`
+                      : syncMessage(item.result, gt)}
+                  </p>
+                )}
+              </div>
+            ))}
+          </div>
+        ) : fromCloud ? (
           <OssSyncCloud
             key={cloudVersion}
             environmentId={environmentId}

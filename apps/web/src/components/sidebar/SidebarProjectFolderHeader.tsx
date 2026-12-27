@@ -13,6 +13,7 @@ import type { SidebarProjectSnapshot } from "../../sidebarProjectGrouping";
 import { useUiStateStore } from "../../uiStateStore";
 import { resolveSidebarFolderDot, resolveThreadLastVisitedAt } from "../Sidebar.logic";
 import { ProjectFavicon } from "../ProjectFavicon";
+import { ProjectSyncControl } from "../settings/ProjectSyncControl";
 import { Button } from "../ui/button";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
@@ -91,7 +92,7 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
   return (
     <li
       data-testid="sidebar-project-folder"
-      className="group/project-folder relative mt-2 list-none first:mt-0"
+      className="group/project-folder relative mt-2 list-none first:mt-0 has-[[data-project-sync-action]]:[&_[data-sync-spacer]]:min-w-10"
     >
       <button
         type="button"
@@ -162,6 +163,7 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
         ) : null}
         {/* Widens to the new-thread button while it shows; empty, it also gives back its flex gap. */}
         <span
+          data-sync-spacer=""
           className={cn(
             "flex min-w-0 shrink-0 justify-end group-hover/project-folder:min-w-4 group-has-[[data-sidebar-action-for]:focus]/project-folder:min-w-4 pointer-coarse:min-w-4",
             !hasCount &&
@@ -182,6 +184,16 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
           )}
         />
       </button>
+      {!group.archived && !group.isScratch && group.memberProjects.length === 1 && (
+        <ProjectSyncControl
+          key={group.id}
+          environmentId={group.environmentId}
+          projectId={group.id}
+          title={group.displayName}
+          sidebarRow={rowId}
+          className="absolute top-1/2 right-12 -translate-y-1/2"
+        />
+      )}
       {/* Sits over the count, which hides on hover or focus, and left of the chevron. */}
       <span className="absolute inset-y-0 right-6 flex items-center opacity-0 focus-within:opacity-100 group-hover/project-folder:opacity-100 pointer-coarse:opacity-100">
         <SharedTooltipTrigger

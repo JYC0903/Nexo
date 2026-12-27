@@ -53,6 +53,7 @@ import { textDirection } from "~/textDirection";
 import { useClientSettings } from "../../hooks/useSettings";
 import { GuestShareIndicator } from "./GuestShareControls";
 import { MemoryCenter } from "./MemoryCenter";
+import { ProjectSyncControl } from "../settings/ProjectSyncControl";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
 interface ChatHeaderProps {
@@ -464,6 +465,17 @@ export const ChatHeader = memo(function ChatHeader({
           onOpenThread={onOpenThread}
         />
       ) : null}
+      {canOperateThread &&
+        activeProject &&
+        !activeProject.isScratch &&
+        !activeProject.archivedAt && (
+          <ProjectSyncControl
+            key={activeProject.id}
+            environmentId={activeThreadEnvironmentId}
+            projectId={activeProject.id}
+            title={activeProjectName ?? activeProject.title}
+          />
+        )}
       {isServerThread ? <GuestShareIndicator threadRef={activeThreadRef} /> : null}
     </div>
   );

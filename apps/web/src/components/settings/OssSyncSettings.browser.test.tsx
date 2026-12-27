@@ -1,5 +1,11 @@
 import { RegistryProvider } from "@effect/atom-react";
-import { EnvironmentId, ProjectId, OssSyncError, type OssSyncSnapshot } from "@t3tools/contracts";
+import {
+  EnvironmentId,
+  ProjectId,
+  ThreadId,
+  OssSyncError,
+  type OssSyncSnapshot,
+} from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import { expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
@@ -15,6 +21,7 @@ import { act, render, type Screen } from "../../../test/render";
 import "~/index.css";
 import { ConfirmDialogHost } from "../ConfirmDialogHost";
 import { OssSyncSettings } from "./OssSyncSettings";
+import { ProjectSyncControl } from "./ProjectSyncControl";
 
 const environmentId = EnvironmentId.make("local");
 const projectId = ProjectId.make("office");
@@ -55,7 +62,15 @@ function success(overrides: Partial<OssSyncSnapshot> = {}) {
   });
 }
 
-function settings({ allowed = true, files = true } = {}) {
+function settings({
+  allowed = true,
+  files = true,
+  view = "local",
+}: {
+  allowed?: boolean;
+  files?: boolean;
+  view?: "local" | "connection" | "manager" | "quick";
+} = {}) {
   return (
     <RegistryProvider
       defaultIdleTTL={60_000}
@@ -94,7 +109,20 @@ function settings({ allowed = true, files = true } = {}) {
         ],
       ]}
     >
-      <OssSyncSettings />
+      {view === "quick" ? (
+        <>
+          <ProjectSyncControl environmentId={environmentId} projectId={projectId} title="Office" />
+          <ProjectSyncControl environmentId={environmentId} projectId={homeId} title="Home" />
+          <ProjectSyncControl
+            environmentId={EnvironmentId.make("remote")}
+            projectId={projectId}
+            title="Remote"
+          />
+          <ConfirmDialogHost />
+        </>
+      ) : (
+        <OssSyncSettings view={view} />
+      )}
     </RegistryProvider>
   );
 }
@@ -103,6 +131,120 @@ async function chooseSyncProject() {
   expect(page.getByRole("checkbox", { name: /Other machine/ }).query()).toBeNull();
   await page.getByRole("checkbox", { name: "Office" }).click();
 }
+
+const remoteUpdate = {
+  projectBindings: [projectBinding],
+  cloudProjects: [{ ...projectBinding, threads: 2, files: 0, updatedAt: time, hasUpdates: true }],
+};
+
+it("shares one read-only cloud check, allows cancelling an overwrite and links to the fetched thread", async () => {
+  const impact = {
+    ...projectPreview,
+    skipped: 0,
+    overwrite: {
+      threads: 2,
+      threadChanges: [
+        { action: "remove" as const, title: "Local only", messages: 2 },
+        { action: "replace" as const, title: "Draft", messages: 3 },
+      ],
+      files: 1,
+      filePaths: ["documents/report.md"],
+      memories: 1,
+    },
+  };
+  using rpc = vi.spyOn(ossSync, "run").mockImplementation((_, { input }) => {
+    if (input.type === "projectPreview") return success({ projectPreview: impact });
+    if (input.type === "projectSync")
+      return success({
+        ...remoteUpdate,
+        result: "downloaded",
+        projectPreview: impact,
+        continueThreadId: ThreadId.make("latest"),
+      });
+    return success(remoteUpdate);
+  });
+  await using screen = await render(settings({ view: "quick" }));
+  const open = screen.getByRole("button", { name: "Sync Office: Cloud changes to fetch" });
+  await expect.element(open).toBeVisible();
+  expect(screen.getByRole("button", { name: /Sync Remote/ }).query()).toBeNull();
+  const calls = () => rpc.mock.calls.map((call) => call[1].input);
+  expect(calls().map((input) => input.type)).toEqual(["status", "projectList"]);
+  await open.click();
+  const fetch = page.getByRole("button", { name: "Review and fetch" });
+  await fetch.click();
+  const dialog = page.getByRole("alertdialog");
+  await expect.element(dialog).toBeVisible();
+  expect(dialog.element().textContent).toContain("Local only");
+  expect(dialog.element().textContent).toContain("Draft");
+  expect(dialog.element().textContent).toContain("documents/report.md");
+  await page.getByRole("button", { name: "Cancel" }).click();
+  await expect.element(dialog).not.toBeInTheDocument();
+  expect(calls().some((input) => input.type === "projectSync")).toBe(false);
+  if (!fetch.query()) await open.click();
+  await fetch.click();
+  await page.getByRole("button", { name: "Confirm" }).click();
+  await expect
+    .poll(() => calls().find((input) => input.type === "projectSync"))
+    .toEqual({
+      type: "projectSync",
+      target: {
+        projectId,
+        mode: "auto",
+        direction: "download",
+        previewId: impact.previewId,
+        confirmOverwrite: true,
+      },
+    });
+  if (!page.getByRole("link", { name: "Continue conversation" }).query()) await open.click();
+  await expect
+    .element(page.getByRole("link", { name: "Continue conversation" }))
+    .toHaveAttribute("href", "/local/latest");
+});
+
+it.each([340, 1280])(
+  "opens the manager on pending updates without exposing credentials at %i px",
+  async (width) => {
+    const previous = { width: window.innerWidth, height: window.innerHeight };
+    await using _restore = {
+      [Symbol.asyncDispose]: () => page.viewport(previous.width, previous.height),
+    };
+    await page.viewport(width, 844);
+    using _rpc = vi.spyOn(ossSync, "run").mockReturnValue(success(remoteUpdate));
+    await using screen = await render(settings({ view: "manager" }), { locale: "zh" });
+    await expect.element(screen.getByText("云端有更新待获取")).toBeVisible();
+    expect(screen.container.querySelector("input")).toBeNull();
+    const body = screen.container.querySelector<HTMLElement>("[data-settings-page-scroll]")!;
+    expect(body.scrollWidth).toBeLessThanOrEqual(body.clientWidth);
+    await screen.getByRole("button", { name: "同步记录" }).click();
+    await expect.element(screen.getByText("暂无传输记录。")).toBeVisible();
+  },
+);
+
+it("does not treat approval of a large fetch as consent to replace local data", async () => {
+  const large = { ...projectPreview, overLimit: { files: { actual: 10001, limit: 10000 } } };
+  const detailed = {
+    ...projectPreview,
+    previewId: "e".repeat(64),
+    overwrite: { threads: 0, threadChanges: [], files: 1, filePaths: ["draft.txt"], memories: 0 },
+  };
+  using rpc = vi.spyOn(ossSync, "run").mockImplementation((_, { input }) => {
+    if (input.type === "projectPreview")
+      return success({ projectPreview: input.target.confirmLargeProject ? detailed : large });
+    return success(remoteUpdate);
+  });
+  await using screen = await render(settings({ view: "quick" }));
+  await screen.getByRole("button", { name: "Sync Office: Cloud changes to fetch" }).click();
+  await page.getByRole("button", { name: "Review and fetch" }).click();
+  await page.getByRole("button", { name: "Confirm" }).click();
+  await expect.element(page.getByText(/draft\.txt/)).toBeVisible();
+  await page.getByRole("button", { name: "Cancel" }).click();
+  expect(rpc.mock.calls.map((call) => call[1].input.type)).toEqual([
+    "status",
+    "projectList",
+    "projectPreview",
+    "projectPreview",
+  ]);
+});
 
 async function confirmAction(screen: Screen, name: string) {
   const dialogs = confirmDialogsFor(window);
@@ -132,7 +274,7 @@ it("keeps test separate from save, requires backup and discards all secret field
     .mockReturnValueOnce(success({ config: null }))
     .mockReturnValueOnce(success())
     .mockReturnValueOnce(success({ config: null }));
-  await using screen = await render(settings());
+  await using screen = await render(settings({ view: "connection" }));
   const button = (name: string) => screen.getByRole("button", { name });
   await screen.getByLabelText("Bucket name").fill(location.bucket);
   await screen.getByLabelText("RAM AccessKey ID").fill("demo-id");
@@ -566,15 +708,16 @@ it.each([390, 1280])(
       .spyOn(ossSync, "run")
       .mockReturnValueOnce(success({ config: null }))
       .mockReturnValueOnce(success())
+      .mockReturnValueOnce(success())
       .mockReturnValueOnce(success({ projectPreview }))
       .mockReturnValueOnce(success({ projectPreview, result: "uploaded" }));
-    await using screen = await render(settings());
+    await using screen = await render(settings({ view: "connection" }));
     function checkWidth() {
-      const pageBody = screen.container.querySelector<HTMLElement>("[data-settings-page-scroll]")!;
+      const pageBody = document.querySelector<HTMLElement>("[data-settings-page-scroll]")!;
       expect(pageBody.clientWidth).toBeGreaterThan(0);
       expect(pageBody.scrollWidth).toBeLessThanOrEqual(pageBody.clientWidth);
       expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(width);
-      for (const control of screen.container.querySelectorAll("button,input,textarea")) {
+      for (const control of pageBody.querySelectorAll("button,input,textarea")) {
         const box = control.getBoundingClientRect();
         expect(box.left).toBeGreaterThanOrEqual(0);
         expect(box.right).toBeLessThanOrEqual(width);
@@ -588,12 +731,14 @@ it.each([390, 1280])(
     checkWidth();
     await screen.getByRole("button", { name: "Save configuration" }).click();
     checkWidth();
+    await screen.unmount();
+    await using manager = await render(settings());
     await chooseSyncProject();
     checkWidth();
-    await screen.getByRole("button", { name: "Upload selected projects (1)" }).click();
-    await expect.element(screen.getByRole("button", { name: "Done" })).toBeVisible();
+    await manager.getByRole("button", { name: "Upload selected projects (1)" }).click();
+    await expect.element(manager.getByRole("button", { name: "Done" })).toBeVisible();
     checkWidth();
-    expect(rpc).toHaveBeenCalledTimes(4);
+    expect(rpc).toHaveBeenCalledTimes(5);
   },
 );
 

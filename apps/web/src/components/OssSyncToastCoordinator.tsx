@@ -1,11 +1,11 @@
 import { useAtomValue } from "@effect/atom-react";
 import type { EnvironmentId, OssSyncTaskResult } from "@t3tools/contracts";
-import { useLocation } from "@tanstack/react-router";
+import { useLocation, useNavigate } from "@tanstack/react-router";
 import { useGT } from "gt-react";
 import { useEffect, useRef } from "react";
 
 import { localEnvironmentIdAtom } from "~/state/primaryEnvironment";
-import { useOssSyncLive } from "~/state/ossSync";
+import { useOssSyncLive, useOssSyncOverview } from "~/state/ossSync";
 import {
   syncFailure,
   syncMessage,
@@ -38,7 +38,9 @@ function resultToast(result: OssSyncTaskResult, gt: ReturnType<typeof useGT>) {
   const title = `${result.title || result.projectId} · ${verb}`;
   const description = failed
     ? syncFailure(result.reason, gt)
-    : (syncMessage(result.result, gt) ?? gt`Done`);
+    : result.skipped
+      ? gt`Conversations skipped: ${{ count: result.skipped }}. Try again after active turns finish.`
+      : (syncMessage(result.result, gt) ?? gt`Done`);
   return stackedThreadToast({
     type: failed ? "error" : "success",
     title,
@@ -68,6 +70,8 @@ function EnvironmentSyncToasts({
   onSyncSettings: boolean;
 }) {
   const gt = useGT();
+  const navigate = useNavigate();
+  useOssSyncOverview(environmentId);
   const live = useOssSyncLive(environmentId);
   const progressToast = useRef<ReturnType<typeof toastManager.add> | null>(null);
   const lastResultKey = useRef<string | null>(null);
@@ -122,8 +126,23 @@ function EnvironmentSyncToasts({
     lastResultKey.current = key;
     if (onSyncSettings || Date.parse(result.finishedAt) < mountedAt.current) return;
     closeProgress();
-    toastManager.add(resultToast(result, gt));
-  }, [gt, live.lastResult, live.progress, onSyncSettings]);
+    const threadId = result.continueThreadId;
+    toastManager.add({
+      ...resultToast(result, gt),
+      ...(threadId
+        ? {
+            actionProps: {
+              children: gt`Continue conversation`,
+              onClick: () =>
+                void navigate({
+                  to: "/$environmentId/$threadId",
+                  params: { environmentId, threadId },
+                }),
+            },
+          }
+        : {}),
+    });
+  }, [environmentId, gt, live.lastResult, live.progress, navigate, onSyncSettings]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- closes the tracked progress toast when the coordinator unmounts
   useEffect(

@@ -9,6 +9,8 @@ export function isAppModalPage(pathname: string) {
   return (
     pathname === "/settings" ||
     pathname.startsWith("/settings/") ||
+    pathname === "/sync" ||
+    pathname === "/sync/" ||
     pathname === "/usage" ||
     pathname === "/usage/"
   );

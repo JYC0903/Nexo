@@ -13,7 +13,9 @@ import {
   type OssSyncInput,
   type OssSyncSnapshot,
   type ProjectId,
+  type ThreadId,
 } from "@t3tools/contracts";
+import { Link } from "@tanstack/react-router";
 import { isNetworkPath, isPosixAbsolutePath } from "@t3tools/shared/path";
 import { useGT } from "gt-react";
 import { useEffect, useRef, useState } from "react";
@@ -33,7 +35,7 @@ import { LocalProjectPicker } from "./OssSyncProjectPicker";
 
 type CloudProject = NonNullable<OssSyncSnapshot["cloudProjects"]>[number];
 type Destination = { projectId: ProjectId } | { folder?: string };
-type Outcome = { error?: boolean; message: string };
+type Outcome = { error?: boolean; message: string; threadId?: ThreadId };
 
 const titleKey = (title: string) => title.trim().normalize("NFC").toLowerCase();
 const labelFor = (item: CloudProject) => item.title + " · " + item.cloudId.slice(0, 8);
@@ -230,9 +232,17 @@ export function OssSyncCloud({
             labelFor(item),
             checked.projectPreview,
             gt,
+            run,
+            onError,
           );
           if (batch.current !== ticket) return;
           if (!confirmed) {
+            if (error) {
+              setOutcomes((previous) =>
+                new Map(previous).set(cloudId, { message: error!, error: true }),
+              );
+              continue;
+            }
             setOutcomes((previous) =>
               new Map(previous).set(cloudId, { message: gt`Skipped this project.` }),
             );
@@ -263,7 +273,14 @@ export function OssSyncCloud({
                 : []),
             ].join(" ")
           : (syncMessage(result?.result ?? "ok", gt) ?? gt`Done`));
-      setOutcomes((previous) => new Map(previous).set(cloudId, { message, error: !!error }));
+      const threadId = result?.continueThreadId;
+      setOutcomes((previous) =>
+        new Map(previous).set(cloudId, {
+          message,
+          error: !!error,
+          ...(threadId ? { threadId } : {}),
+        }),
+      );
     }
     setCurrent(null);
     setChoices(remaining);
@@ -317,6 +334,13 @@ export function OssSyncCloud({
               }
             >
               {outcome.message}
+              {outcome.threadId && (
+                <Link
+                  to="/$environmentId/$threadId"
+                  params={{ environmentId, threadId: outcome.threadId }}
+                  className="ms-2 text-primary hover:underline"
+                >{gt`Continue conversation`}</Link>
+              )}
             </p>
           ) : null;
         }}

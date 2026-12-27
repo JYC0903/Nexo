@@ -1,5 +1,12 @@
 import { APP_BASE_NAME } from "../../branding";
-import { ArrowLeftIcon, ArrowRightIcon, ChartNoAxesColumnIcon, SettingsIcon } from "lucide-react";
+import {
+  ArrowLeftIcon,
+  ArrowRightIcon,
+  ChartNoAxesColumnIcon,
+  CloudIcon,
+  SettingsIcon,
+} from "lucide-react";
+import { useOssSyncEnvironment } from "../../state/ossSync";
 import type { ReactNode } from "react";
 import { T, useGT } from "gt-react";
 import { memo } from "react";
@@ -224,6 +231,7 @@ function SidebarUtilityItem({
 }
 
 const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
+  const syncEnvironment = useOssSyncEnvironment();
   const navigate = useNavigate();
   const navigateToMainApp = useNavigateToMainApp();
   const gt = useGT();
@@ -299,6 +307,16 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
             label={gt`Settings`}
             onClick={handleSettingsClick}
           />
+          {syncEnvironment && (
+            <SidebarUtilityItem
+              icon={<CloudIcon />}
+              label={gt`Manage sync`}
+              onClick={() => {
+                closeMobileSidebar();
+                void navigate({ to: "/sync" });
+              }}
+            />
+          )}
           {pullRequestsSupported && isVisible("pullRequests") ? (
             <SidebarUtilityItem
               icon={<PullRequestGlyph.pullRequest />}
