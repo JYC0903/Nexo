@@ -122,11 +122,18 @@ it.effect("imports and appends text exactly once without running the model", () 
     assert.equal(yield* sync.apply(input), threadId);
     assert.deepEqual(yield* sync.list(input.projectId), [threadId]);
     assert.deepEqual((yield* sync.read(threadId)).messages, [...input.messages]);
-    const update = { ...input, threadId, baseCount: 2, messages: [...input.messages, next] };
+    const update = {
+      ...input,
+      threadId,
+      title: "Login fix",
+      baseCount: 2,
+      messages: [...input.messages, next],
+    };
     assert.equal(yield* sync.apply(update), threadId);
     assert.equal(yield* sync.apply(update), threadId);
     assert.deepEqual((yield* sync.read(threadId)).messages, update.messages);
     const projection = yield* projections.getThreadProjection(threadId);
+    assert.equal(projection.thread.title, update.title);
     assert.equal(projection.thread.historyOrigin, "v1_import");
     assert.deepEqual(projection.thread.modelSelection, modelSelection);
     assert.equal(projection.runs.length, 0);
@@ -507,6 +514,42 @@ it.effect(
         workspaceRoot,
       );
       assert.equal(objects.size, 5);
+
+      const head = yield* Effect.promise(() => archive.load(cloudId));
+      const renamed = yield* Effect.promise(() =>
+        archive.publish(
+          {
+            ...head.data,
+            threads: head.data.threads.map((row) =>
+              row.title === "First" ? { ...row, title: "Renamed first" } : row,
+            ),
+          },
+          head.revision,
+        ),
+      );
+      // Older clients could save the revision without applying a title-only change.
+      const stale = {
+        ...state,
+        projects: [{ ...upgraded.link!, revision: renamed.revision }],
+      };
+      const fetchRename = Effect.gen(function* () {
+        const preview = yield* syncProject(deps, stale, target, true);
+        return yield* syncProject(
+          deps,
+          stale,
+          { ...target, previewId: preview.projectPreview.previewId },
+          false,
+        );
+      });
+      assert.equal((yield* fetchRename).result, "downloaded");
+      assert.deepEqual(yield* threads.list(projectId), ids);
+      assert.deepEqual(
+        yield* Effect.forEach(ids, threads.read),
+        synced.map((thread) =>
+          thread.title === "First" ? { ...thread, title: "Renamed first" } : thread,
+        ),
+      );
+      assert.equal((yield* fetchRename).result, "unchanged");
     }).pipe(Effect.provide(Layer.merge(layer, NodeFileSystem.layer))),
 );
 

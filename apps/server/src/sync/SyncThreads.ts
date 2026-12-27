@@ -244,21 +244,21 @@ export const makeSyncThreads = Effect.gen(function* () {
     // Recheck the complete prefix locally. A retried download after an interrupted
     // bookkeeping write may already have landed, but divergent history is never replaced.
     if (thread.projectId !== input.projectId) return yield* changed();
-    if (
+    const historyMatches =
       messages.length === input.messages.length &&
-      messages.every((m, i) => sameMessage(m, input.messages[i]))
-    )
-      return threadId;
-    const { repair } = input;
+      messages.every((m, i) => sameMessage(m, input.messages[i]));
+    if (historyMatches && thread.title === input.title) return threadId;
+    const repair = historyMatches ? undefined : input.repair;
     const inserted = repair ? repair.through - repair.positions.length : 0;
     const inputIndex = (i: number) => repair?.positions[i] ?? i + inserted;
     if (
-      messages.length !== input.baseCount ||
-      (repair &&
-        (thread.historyOrigin !== "v1_import" ||
-          inserted <= 0 ||
-          repair.positions.length > messages.length)) ||
-      !messages.every((m, i) => sameCore(m, input.messages[inputIndex(i)]))
+      !historyMatches &&
+      (messages.length !== input.baseCount ||
+        (repair &&
+          (thread.historyOrigin !== "v1_import" ||
+            inserted <= 0 ||
+            repair.positions.length > messages.length)) ||
+        !messages.every((m, i) => sameCore(m, input.messages[inputIndex(i)])))
     )
       return yield* changed();
 
@@ -314,7 +314,9 @@ export const makeSyncThreads = Effect.gen(function* () {
       for (const item of imported.slice(prior)) retain(item);
       reflow = imported.length + inserted;
     }
-    for (const message of input.messages.slice(input.baseCount + inserted)) append(message);
+    if (!historyMatches) {
+      for (const message of input.messages.slice(input.baseCount + inserted)) append(message);
+    }
     // Attachment metadata on already-imported messages can be filled in by a later upload.
     const attachmentUpdates = messages.flatMap((message, i) => {
       const incoming = input.messages[inputIndex(i)];
@@ -384,7 +386,7 @@ export const makeSyncThreads = Effect.gen(function* () {
       threadId,
       type: "thread.metadata-updated",
       occurredAt: now,
-      payload: { ...thread, updatedAt: now },
+      payload: { ...thread, title: input.title, updatedAt: now },
     });
     const written = yield* sink.write({
       events,

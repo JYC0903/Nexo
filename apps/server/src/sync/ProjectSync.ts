@@ -618,7 +618,7 @@ const applyProject = Effect.fn("OssSync.apply")(function* (
         messages.length <= there.length &&
         messages.every((message, index) => sameMessageCore(message, there[index]!));
       if (entry && prefix) {
-        if (!sameSyncMessages(messages, there)) {
+        if (here?.title !== other.title || !sameSyncMessages(messages, there)) {
           threadId = yield* syncThread({
             projectId: scan.projectId,
             syncId: key,
@@ -686,7 +686,12 @@ const applyProject = Effect.fn("OssSync.apply")(function* (
         scan.rows.set(key, { ...other, ...next, ...(repair ? { repair } : {}) });
       }
       uploadMessages.push(...history.messages);
-    } else if (direction === "download" && other && !sameSyncMessages(history.messages, messages)) {
+    } else if (
+      direction === "download" &&
+      other &&
+      (!sameSyncMessages(history.messages, messages) ||
+        (history.messages.length === there.length && here?.title !== other.title))
+    ) {
       downloaded = true;
       threadId = yield* syncThread({
         projectId: scan.projectId,
