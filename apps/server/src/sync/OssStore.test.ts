@@ -100,6 +100,48 @@ describe("OSS V4", () => {
     await expect(store.get("a")).rejects.toMatchObject({ code: "size" });
   });
 
+  it("recovers from transient reads and stops after two retries without repeating a PUT", async () => {
+    vi.useFakeTimers();
+    try {
+      const send = vi
+        .fn<typeof fetch>()
+        .mockResolvedValueOnce(new Response(null, { status: 503 }))
+        .mockResolvedValueOnce(new Response(null, { status: 404 }))
+        .mockResolvedValueOnce(new Response(null))
+        .mockRejectedValueOnce(new Error("connection reset"))
+        .mockResolvedValueOnce(new Response(null, { status: 429 }))
+        .mockResolvedValueOnce(new Response("ok"))
+        .mockRejectedValueOnce(new Error("offline"))
+        .mockRejectedValueOnce(new Error("offline"))
+        .mockResolvedValueOnce(new Response("secret detail", { status: 503 }));
+      const store = createOssStore(config, send);
+      const put = store.put("a", Buffer.from("ok"));
+      await vi.runAllTimersAsync();
+      await put;
+      const get = store.get("a");
+      await vi.runAllTimersAsync();
+      expect(Buffer.from(await get).toString()).toBe("ok");
+      expect(send.mock.calls.map(([, init]) => init?.method)).toEqual([
+        "HEAD",
+        "HEAD",
+        "PUT",
+        "GET",
+        "GET",
+        "GET",
+      ]);
+      const list = expect(store.list("")).rejects.toMatchObject({
+        code: "network",
+        operation: "LIST",
+        status: 503,
+      });
+      await vi.runAllTimersAsync();
+      await list;
+      expect(send).toHaveBeenCalledTimes(9);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("redacts HTTP responses and does not retry an ambiguous write", async () => {
     const send = vi
       .fn<typeof fetch>()
@@ -117,6 +159,7 @@ describe("OSS V4", () => {
     });
     await expect(store.put("a", Uint8Array.of(1))).rejects.toMatchObject({
       code: "network",
+      operation: "PUT",
       message: "network",
     });
     expect(send).toHaveBeenCalledTimes(4);

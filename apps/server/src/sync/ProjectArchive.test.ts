@@ -1,4 +1,5 @@
 import { describe, expect, it } from "@effect/vitest";
+import { vi } from "vite-plus/test";
 import { createOssStore, OssStoreError } from "./OssStore.ts";
 import { projectArchive, type ProjectData } from "./ProjectArchive.ts";
 import { type ArchiveStore, createArchive, sha } from "./SyncArchive.ts";
@@ -158,6 +159,69 @@ describe("ProjectArchive", () => {
     await expect(resumed.putAttachment(id, title, sample)).rejects.toMatchObject({
       reason: "response",
     });
+  });
+
+  it("resends the same chunk only after OSS confirms it is missing and checks again before PUT", async () => {
+    vi.useFakeTimers();
+    try {
+      const missing = () =>
+        new Response("<Error><Code>NoSuchKey</Code></Error>", {
+          status: 404,
+          headers: { "x-oss-request-id": "test" },
+        });
+      const dropped = new TypeError("fetch failed", { cause: { code: "ECONNRESET" } });
+      const send = vi.fn<typeof fetch>();
+      send
+        .mockResolvedValueOnce(new Response(null, { status: 404 }))
+        .mockRejectedValueOnce(dropped)
+        .mockResolvedValueOnce(missing())
+        .mockResolvedValueOnce(new Response(null, { status: 404 }))
+        .mockResolvedValueOnce(new Response(null))
+        .mockImplementationOnce(async () => new Response(send.mock.calls[1]![1]!.body))
+        .mockResolvedValueOnce(new Response(null, { status: 404 }))
+        .mockRejectedValueOnce(dropped)
+        .mockResolvedValueOnce(new Response("proxy error", { status: 404 }));
+      const store = createOssStore(
+        {
+          region: "cn-hangzhou",
+          bucket: "bucket",
+          prefix: "test",
+          accessKeyId: "ak",
+          accessKeySecret: "sk",
+          endpoint: "",
+        },
+        send,
+      );
+      const archive = projectArchive(store, key);
+      const upload = expect(archive.put(id, title, "文件/" + document, sample)).resolves.toBe(
+        archive.hash(sample),
+      );
+      await vi.runAllTimersAsync();
+      await upload;
+      expect(send.mock.calls[4]![0]).toBe(send.mock.calls[1]![0]);
+      expect(send.mock.calls[4]![1]!.body).toEqual(send.mock.calls[1]![1]!.body);
+      const unknown = expect(archive.putAttachment(id, title, sample)).rejects.toMatchObject({
+        code: "network",
+        operation: "PUT",
+        transport: "ECONNRESET",
+        verification: "notFound",
+      });
+      await vi.runAllTimersAsync();
+      await unknown;
+      expect(send.mock.calls.map(([, init]) => init?.method)).toEqual([
+        "HEAD",
+        "PUT",
+        "GET",
+        "HEAD",
+        "PUT",
+        "GET",
+        "HEAD",
+        "PUT",
+        "GET",
+      ]);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("keeps simultaneous successors and signals a conflict even if both passed preflight", async () => {

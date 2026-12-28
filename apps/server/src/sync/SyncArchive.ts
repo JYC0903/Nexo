@@ -115,30 +115,49 @@ function checkManifest(value: unknown, parent: string): Manifest {
   return value;
 }
 
+const CHUNK_RETRY_DELAYS_MS = [500, 1_500, 4_000];
+
 export async function writeVerified(
   store: ArchiveStore,
   path: string,
   data: Uint8Array,
   verify: () => Promise<void>,
+  kind: "chunk" | "single" = "single",
 ) {
-  let uncertain: OssStoreError | undefined;
-  try {
-    await store.put(path, data);
-  } catch (error) {
-    if (!isStoreError(error)) throw error;
-    if (error.code === "network" || error.code === "timeout") uncertain = error;
-    else if (error.code !== "conflict") throw error;
-  }
-  try {
-    await verify();
-  } catch (error) {
-    if (
-      uncertain &&
-      isStoreError(error) &&
-      (error.code === "notFound" || error.code === "network" || error.code === "timeout")
-    )
-      throw uncertain;
-    throw error;
+  for (let attempt = 0; ; attempt++) {
+    let uncertain: OssStoreError | undefined;
+    try {
+      await store.put(path, data);
+    } catch (error) {
+      if (!isStoreError(error)) throw error;
+      if (error.code === "network" || error.code === "timeout") uncertain = error;
+      else if (error.code !== "conflict") throw error;
+    }
+    try {
+      await verify();
+      return;
+    } catch (error) {
+      if (!uncertain || !isStoreError(error)) throw error;
+      if (error.code !== "notFound" && error.code !== "network" && error.code !== "timeout")
+        throw error;
+      const delay = CHUNK_RETRY_DELAYS_MS[attempt];
+      // Retry immutable bytes only after a definitive NoSuchKey. The next put
+      // checks HEAD again in case the original request committed in the meantime.
+      if (
+        kind === "chunk" &&
+        uncertain.operation === "PUT" &&
+        error.missingKey &&
+        delay !== undefined
+      ) {
+        // oxlint-disable-next-line effecttsgo/global-timers -- ArchiveStore uses the fetch adapter's Promise boundary.
+        await new Promise((resolve) => setTimeout(resolve, delay));
+        continue;
+      }
+      throw new OssStoreError({
+        ...uncertain,
+        verification: error.missingKey ? "missing" : error.code,
+      });
+    }
   }
 }
 
@@ -173,10 +192,16 @@ export function archiveCipher(
       throw new OssSyncError({ reason: "key" });
     }
   }
-  async function write(path: string, data: Uint8Array) {
-    await writeVerified(store, path, seal(path, data), async () => {
-      if (!(await open(path)).equals(data)) throw invalid();
-    });
+  async function write(path: string, data: Uint8Array, kind: "chunk" | "single" = "single") {
+    await writeVerified(
+      store,
+      path,
+      seal(path, data),
+      async () => {
+        if (!(await open(path)).equals(data)) throw invalid();
+      },
+      kind,
+    );
   }
   return { id, open, write };
 }

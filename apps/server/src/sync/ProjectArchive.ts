@@ -172,7 +172,7 @@ export function projectArchive(
         if (!existing.has(key)) estimate.bytes += sealedSize(data);
       } else if (existing.has(key)) {
         if (!(await open(key)).equals(data)) throw invalid();
-      } else await write(key, data);
+      } else await write(key, data, "chunk");
       verified.add(key);
     }
     return digest;
@@ -192,7 +192,7 @@ export function projectArchive(
       if (estimate) {
         if (!existing.has(key)) estimate.bytes += data.byteLength;
       } else if (existing.has(key)) await verify();
-      else await writeVerified(store, key, data, verify);
+      else await writeVerified(store, key, data, verify, "chunk");
       plainVerified.add(key);
     }
     return digest;

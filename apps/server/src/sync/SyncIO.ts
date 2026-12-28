@@ -8,4 +8,21 @@ const isSyncError = Schema.is(OssSyncError);
 const isStoreError = Schema.is(OssStoreError);
 export const failure = (error: unknown) =>
   isSyncError(error) ? error : isStoreError(error) ? fail(error.code) : fail("storage");
-export const io = <T>(task: () => Promise<T>) => Effect.tryPromise({ try: task, catch: failure });
+export const io = <T>(task: () => Promise<T>) =>
+  Effect.tryPromise({
+    try: task,
+    catch: (error) => (isStoreError(error) ? error : failure(error)),
+  }).pipe(
+    Effect.tapError((error) =>
+      error._tag === "OssStoreError" && error.operation
+        ? Effect.annotateCurrentSpan({
+            "oss.operation": error.operation,
+            "oss.error": error.code,
+            ...(error.status !== undefined && { "oss.status": error.status }),
+            ...(error.transport && { "oss.transport": error.transport }),
+            ...(error.verification && { "oss.verification": error.verification }),
+          })
+        : Effect.void,
+    ),
+    Effect.mapError(failure),
+  );

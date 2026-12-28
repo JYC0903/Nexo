@@ -10,6 +10,20 @@ type Connection = Omit<OssSyncConfig, "recoveryKey">;
 const MAX_OBJECT = 128 * 1024 * 1024;
 const MAX_PAGE = 4 * 1024 * 1024;
 const MAX_PAGES = 100;
+const READ_RETRY_DELAYS_MS = [250, 1_000];
+const transportCode = Schema.Literals([
+  "ECONNRESET",
+  "ECONNREFUSED",
+  "ETIMEDOUT",
+  "ENOTFOUND",
+  "EAI_AGAIN",
+  "EPIPE",
+  "UND_ERR_SOCKET",
+  "UND_ERR_CONNECT_TIMEOUT",
+  "UND_ERR_HEADERS_TIMEOUT",
+  "UND_ERR_BODY_TIMEOUT",
+]);
+const isTransportCode = Schema.is(transportCode);
 
 export class OssStoreError extends Schema.TaggedError<OssStoreError>()("OssStoreError", {
   code: Schema.Literals([
@@ -23,6 +37,11 @@ export class OssStoreError extends Schema.TaggedError<OssStoreError>()("OssStore
     "network",
     "response",
   ]),
+  operation: Schema.optionalKey(Schema.Literals(["LIST", "GET", "HEAD", "PUT"])),
+  status: Schema.optionalKey(Schema.Int),
+  missingKey: Schema.optionalKey(Schema.Literal(true)),
+  transport: Schema.optionalKey(transportCode),
+  verification: Schema.optionalKey(Schema.Literals(["missing", "notFound", "network", "timeout"])),
 }) {
   override get message() {
     return this.code;
@@ -130,16 +149,32 @@ async function bytes(response: Response, limit: number) {
   return Buffer.concat(chunks, total);
 }
 
-async function failure(response: Response) {
+async function failure(response: Response, operation: NonNullable<OssStoreError["operation"]>) {
   const status = response.status;
   const text = (await bytes(response, 64 * 1024)).toString();
   if ((status >= 300 && status < 400) || text.includes("<Code>PublicEndpointForbidden</Code>")) {
     return new OssStoreError({ code: "endpoint" });
   }
   if (status === 401 || status === 403) return new OssStoreError({ code: "permission" });
-  if (status === 404) return new OssStoreError({ code: "notFound" });
+  if (status === 404) {
+    // A proxy 404 or NoSuchBucket must never authorize a second write.
+    const missingKey =
+      operation === "GET" &&
+      response.headers.has("x-oss-request-id") &&
+      text.includes("<Code>NoSuchKey</Code>");
+    return new OssStoreError({
+      code: "notFound",
+      operation,
+      status,
+      ...(missingKey && { missingKey: true as const }),
+    });
+  }
   if (status === 409 || status === 412) return new OssStoreError({ code: "conflict" });
-  return new OssStoreError({ code: status >= 500 || status === 429 ? "network" : "response" });
+  return new OssStoreError({
+    code: status >= 500 || status === 429 ? "network" : "response",
+    operation,
+    status,
+  });
 }
 
 function parsePage(xml: string, delimiter?: "/") {
@@ -216,7 +251,7 @@ export function createOssStore(config: Connection, send: typeof fetch = globalTh
   }
   const host = destination(config);
 
-  async function request(
+  async function requestOnce(
     method: "GET" | "PUT" | "HEAD",
     key: string,
     query: string,
@@ -226,6 +261,7 @@ export function createOssStore(config: Connection, send: typeof fetch = globalTh
     const path = query ? "" : (prefix + key).split("/").map(encode).join("/");
     const url = `https://${host}/${path}${query ? "?" + query : ""}`;
     const signal = AbortSignal.timeout(query || method === "HEAD" ? 15_000 : 300_000);
+    const operation = query ? "LIST" : method;
     try {
       const response = await send(url, {
         method,
@@ -234,7 +270,7 @@ export function createOssStore(config: Connection, send: typeof fetch = globalTh
         headers: sign(config, host, method, path, query, body),
         ...(body && { body: Buffer.from(body.buffer, body.byteOffset, body.byteLength) }),
       });
-      if (response.status !== 200) throw await failure(response);
+      if (response.status !== 200) throw await failure(response, operation);
       if (method !== "GET") {
         await response.body?.cancel();
         return Buffer.alloc(0);
@@ -242,8 +278,28 @@ export function createOssStore(config: Connection, send: typeof fetch = globalTh
       return await bytes(response, query ? MAX_PAGE : MAX_OBJECT);
     } catch (error) {
       if (isStoreError(error)) throw error;
-      throw new OssStoreError({ code: signal.aborted ? "timeout" : "network" });
+      const cause = error instanceof Error ? (error.cause ?? error) : error;
+      const code = cause && typeof cause === "object" && "code" in cause ? cause.code : undefined;
+      throw new OssStoreError({
+        code: signal.aborted ? "timeout" : "network",
+        operation,
+        ...(isTransportCode(code) && { transport: code }),
+      });
     }
+  }
+
+  async function read(method: "GET" | "HEAD", key: string, query = "") {
+    for (const delay of READ_RETRY_DELAYS_MS) {
+      try {
+        return await requestOnce(method, key, query);
+      } catch (error) {
+        if (!isStoreError(error) || (error.code !== "network" && error.code !== "timeout"))
+          throw error;
+        // oxlint-disable-next-line effecttsgo/global-timers -- The fetch adapter runs outside the Effect runtime.
+        await new Promise((resolve) => setTimeout(resolve, delay));
+      }
+    }
+    return requestOnce(method, key, query);
   }
 
   return {
@@ -259,7 +315,7 @@ export function createOssStore(config: Connection, send: typeof fetch = globalTh
           (token ? `continuation-token=${encode(token)}&` : "") +
           (delimiter ? `delimiter=${encode(delimiter)}&` : "") +
           `encoding-type=url&list-type=2&prefix=${encode(target)}`;
-        const page = parsePage((await request("GET", "", query)).toString(), delimiter);
+        const page = parsePage((await read("GET", "", query)).toString(), delimiter);
         for (const key of page.keys) {
           if (!key.startsWith(target) || !validPath(key))
             throw new OssStoreError({ code: "response" });
@@ -272,17 +328,18 @@ export function createOssStore(config: Connection, send: typeof fetch = globalTh
       } while (token);
       return results;
     },
-    get: (key: string): Promise<Uint8Array> => request("GET", key, ""),
+    get: (key: string): Promise<Uint8Array> => read("GET", key),
     async put(key: string, data: Uint8Array) {
       if (data.byteLength > MAX_OBJECT) throw new OssStoreError({ code: "size" });
       // Versioned buckets ignore x-oss-forbid-overwrite. Check before sending immutable batches.
       try {
-        await request("HEAD", key, "");
+        await read("HEAD", key);
         throw new OssStoreError({ code: "conflict" });
       } catch (error) {
         if (!isStoreError(error) || error.code !== "notFound") throw error;
       }
-      await request("PUT", key, "", data);
+      // An interrupted PUT may already have committed. Leave reconciliation to writeVerified.
+      await requestOnce("PUT", key, "", data);
     },
   };
 }
