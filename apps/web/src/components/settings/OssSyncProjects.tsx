@@ -9,6 +9,7 @@ import type {
   OssSyncSnapshot,
 } from "@t3tools/contracts";
 import { useGT } from "gt-react";
+import { OssSkippedThreads } from "./OssSkippedThreads";
 import { useEffect, useRef, useState } from "react";
 
 import { requestConfirmDialog } from "~/confirmDialog";
@@ -66,7 +67,7 @@ function PendingSync({
       failed: result?.result === "failed",
     });
     if (state === "quiet" || state === "unlinked" || state === "unknown") return [];
-    return [{ project, state } as const];
+    return [{ project, state, binding } as const];
   });
   const labels = {
     busy: gt`Sync in progress`,
@@ -97,11 +98,12 @@ function PendingSync({
           <RefreshIcon refreshing={overview.checking} /> {gt`Refresh`}
         </Button>
       </div>
-      {rows.map(({ project, state }) => (
+      {rows.map(({ project, state, binding }) => (
         <div key={project.id} className="flex items-center justify-between gap-3 border-b pb-3">
           <div className="min-w-0">
             <p className="truncate font-medium">{project.title}</p>
             <p className="text-xs text-muted-foreground">{labels[state]}</p>
+            {state === "skipped" && <OssSkippedThreads threads={binding?.skippedThreads} />}
           </div>
           <ProjectSyncControl
             environmentId={environmentId}
@@ -163,6 +165,7 @@ function BatchPanel({
                   {" · "}
                   {gt`Threads skipped ${{ skipped: row.summary.skipped }} · Conflicts ${{ conflicts: row.summary.conflicts }}`}
                 </p>
+                <OssSkippedThreads threads={row.summary.skippedThreads} />
                 {row.summary.pendingFiles > 0 && (
                   <p className="text-xs text-muted-foreground">
                     {gt`Pending files ${{ pending: row.summary.pendingFiles }}`}
@@ -511,8 +514,9 @@ export function OssSyncProjects({
                 ) : (
                   <p>
                     {item.skipped
-                      ? gt`Conversations skipped: ${{ count: item.skipped }}. Try again after active turns finish.`
+                      ? gt`Skipped conversations` + " (" + item.skipped + ")"
                       : syncMessage(item.result, gt)}
+                    <OssSkippedThreads threads={item.skippedThreads} />
                   </p>
                 )}
               </div>
@@ -576,6 +580,7 @@ export function OssSyncProjects({
                       {!!(link.skipped || link.conflicts) && (
                         <p>{gt`Threads skipped ${{ skipped: link.skipped ?? 0 }} · Conflicts ${{ conflicts: link.conflicts ?? 0 }}`}</p>
                       )}
+                      <OssSkippedThreads threads={link.skippedThreads} />
                     </div>
                   );
                 }}

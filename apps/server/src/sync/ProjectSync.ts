@@ -2,6 +2,7 @@ import {
   ThreadId,
   type OssProjectProgress,
   type OssProjectTarget,
+  type OssSkippedThread,
   type OssSyncConfig,
   type OssSyncSnapshot,
   type ProjectId,
@@ -9,7 +10,6 @@ import {
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Equal from "effect/Equal";
-import * as Option from "effect/Option";
 import type * as SqlClient from "effect/sql/SqlClient";
 import type { ProjectOperationError } from "../project/ProjectService.ts";
 import { projectArchive, type AttachmentBlob, type ProjectData } from "./ProjectArchive.ts";
@@ -29,7 +29,7 @@ import { gitState, projectFiles } from "./SyncFiles.ts";
 import { applyNotes, planCloudNotes, planNotes, readNotes } from "./SyncNotes.ts";
 import type { MemoryItem } from "@t3tools/contracts";
 import type { makeSyncThreads } from "./SyncThreads.ts";
-import { fail, io } from "./SyncIO.ts";
+import { fail, io, syncLabel } from "./SyncIO.ts";
 import type { ProjectLink, SyncState } from "./SyncStore.ts";
 
 type Link = ProjectLink;
@@ -78,14 +78,13 @@ type Scanned = {
   readonly prior: Awaited<ReturnType<ReturnType<typeof projectTransfer>["notes"]>>;
   readonly notes: NotePlan;
   readonly rows: Map<string, ProjectData["threads"][number]>;
-  readonly localIds: ReadonlySet<ThreadId>;
   readonly binding: readonly SyncState["bindings"][number][];
   readonly conversations: Record<string, Link["conversations"][string]>;
   readonly available: Map<
     string,
     ThreadSummary & { messages: readonly SyncMessage[]; legacyIndices: readonly number[] }
   >;
-  readonly skipped: Set<string>;
+  readonly excluded: Set<string>;
   readonly keys: Set<string>;
   readonly baselines: Map<string, ReadonlyMap<string, ProjectData["threads"][number]>>;
   readonly threadPlans: Map<string, NotePlan>;
@@ -183,9 +182,8 @@ const scanProject = Effect.fn("OssSync.scan")(function* (
   const rows = new Map<string, ProjectData["threads"][number]>(
     remote?.threads.map((t) => [t.id, t]),
   );
-  const localIds = new Set<ThreadId>(
-    yield* deps.threads.list(projectId).pipe(Effect.map((ids) => ids.toSorted())),
-  );
+  const localThreads = yield* deps.threads.list(projectId);
+  const localIds = new Set(localThreads.map(({ id }) => id));
   const binding = state.bindings.filter((b) => b.projectId === projectId);
   const identity = new Map<ThreadId, string>();
   for (const b of binding) identity.set(b.threadId, b.syncId);
@@ -202,33 +200,43 @@ const scanProject = Effect.fn("OssSync.scan")(function* (
     string,
     ThreadSummary & { messages: readonly SyncMessage[]; legacyIndices: readonly number[] }
   >();
-  const skipped = new Set<string>();
+  const excluded = new Set<string>();
+  const skippedThreads: OssSkippedThread[] = [];
   let scanned = 0;
-  for (const threadId of localIds) {
+  for (const { id: threadId, title } of localThreads.toSorted((a, b) => a.id.localeCompare(b.id))) {
     report?.({ projectId, phase: "scan", current: ++scanned, total: localIds.size, item: "" });
     const key = identity.get(threadId) ?? legacy.streamId("thread", projectId, threadId);
     // A cloud manifest is not a deletion log. Local-only threads and their
     // memories must stay out of the entire fetch plan, including repeat fetches.
     if (direction === "download" && !rows.has(key)) continue;
-    const localThread = yield* deps.threads
-      .read(threadId, direction)
-      .pipe(Effect.asSome, Effect.catchTags({ SyncThreadError: () => Effect.succeedNone }));
-    if (Option.isNone(localThread) || !localThread.value.messages.length) {
-      skipped.add(key);
+    const localThread = yield* deps.threads.read(threadId, direction).pipe(
+      Effect.catchTags({
+        SyncThreadError: (error) =>
+          Effect.succeed({ skipReason: error.skipReason ?? ("unavailable" as const) }),
+      }),
+    );
+    if ("skipReason" in localThread || !localThread.messages.length) {
+      excluded.add(key);
+      skippedThreads.push({
+        threadId,
+        title: syncLabel(title, config).replace(/\s+/g, " ").trim(),
+        reason: "skipReason" in localThread ? localThread.skipReason : "empty",
+      });
       continue;
     }
-    if (localThread.value.projectId !== projectId || available.has(key))
-      return yield* fail("conflict");
+    if (localThread.projectId !== projectId || available.has(key)) return yield* fail("conflict");
     available.set(key, {
       threadId,
-      title: localThread.value.title,
-      digest: historyId(localThread.value.messages),
-      messages: localThread.value.messages,
-      legacyIndices: localThread.value.legacyIndices,
+      title: localThread.title,
+      digest: historyId(localThread.messages),
+      messages: localThread.messages,
+      legacyIndices: localThread.legacyIndices,
     });
   }
+  // Absent links (deleted or archived locally) still protect the remote row from
+  // re-import or modification, but are not active conversations skipped this run.
   for (const [key, value] of Object.entries(conversations)) {
-    if (!localIds.has(value.threadId)) skipped.add(key);
+    if (!localIds.has(value.threadId)) excluded.add(key);
   }
   const keys = new Set([...rows.keys(), ...available.keys()]);
   const baselines = new Map<string, ReadonlyMap<string, ProjectData["threads"][number]>>();
@@ -237,7 +245,7 @@ const scanProject = Effect.fn("OssSync.scan")(function* (
   const noteInputs: Array<readonly [string, readonly MemoryItem[]]> = [];
   let threadMemories = 0;
   for (const key of keys) {
-    if (skipped.has(key)) continue;
+    if (excluded.has(key)) continue;
     const localId = available.get(key)?.threadId;
     const localNotes = localId
       ? (yield* readNotes(deps.sql, { projectId, threadId: localId })).filter(
@@ -294,7 +302,7 @@ const scanProject = Effect.fn("OssSync.scan")(function* (
       items,
       noteInputs,
       [...available].map(([key, value]) => [key, value.title, value.digest]),
-      [...skipped],
+      [...excluded],
     ]),
   );
   const projectPreview = {
@@ -305,8 +313,9 @@ const scanProject = Effect.fn("OssSync.scan")(function* (
     memories:
       threadMemories +
       (pullOnly ? incoming : notes.notes).filter((n) => n.status === "active").length,
-    threads: [...keys].filter((k) => !skipped.has(k)).length,
-    skipped: skipped.size,
+    threads: [...keys].filter((k) => !excluded.has(k)).length,
+    skipped: skippedThreads.length,
+    ...(skippedThreads.length ? { skippedThreads } : {}),
     conflicts: 0,
     pendingFiles: 0,
     gitMismatch,
@@ -334,11 +343,10 @@ const scanProject = Effect.fn("OssSync.scan")(function* (
     prior,
     notes,
     rows,
-    localIds,
     binding,
     conversations,
     available,
-    skipped,
+    excluded,
     keys,
     baselines,
     threadPlans,
@@ -407,7 +415,7 @@ const inspectOverwrite = Effect.fn("OssSync.inspectOverwrite")(function* (
   let threads = 0;
   let memories = scan.notes.changes.filter((change) => change.before).length;
   for (const [key, local] of scan.available) {
-    if (scan.skipped.has(key)) continue;
+    if (scan.excluded.has(key)) continue;
     const row = scan.rows.get(key);
     if (!row) continue;
     const cloud = yield* io(() => scan.transfer.messages(row, local.messages));
@@ -450,7 +458,7 @@ const inspectOverwrite = Effect.fn("OssSync.inspectOverwrite")(function* (
   // Existing attachment bytes can change independently of the conversation metadata.
   if (scan.remote?.attachments?.length)
     for (const [key, row] of scan.rows)
-      if (!scan.skipped.has(key) && !messages.has(key))
+      if (!scan.excluded.has(key) && !messages.has(key))
         messages.set(key, yield* io(() => scan.transfer.messages(row, [])));
   const attachments = yield* io(() =>
     scan.transfer.inspectAttachments(scan.remote?.attachments ?? [], [...messages.values()].flat()),
@@ -508,7 +516,7 @@ const matchesLocal = Effect.fn("OssSync.matchesLocal")(function* (
   const rows = new Map(data.threads.map((thread) => [thread.id, thread]));
   for (const [key, info] of scan.available) {
     const row = rows.get(key);
-    if (!row || scan.skipped.has(key)) return false;
+    if (!row || scan.excluded.has(key)) return false;
     const messages = yield* io(() => scan.transfer.messages(row, info.messages));
     if (historyId(messages) !== info.digest || row.title !== info.title) return false;
   }
@@ -579,7 +587,7 @@ const planProject = Effect.fn("OssSync.plan")(function* (
       if (!sameNotes(projectPlan.notes, baseProjectNotes)) return true;
       const baseRows = new Map(base.threads.map((thread) => [thread.id, thread]));
       for (const [key, info] of scan.available) {
-        if (scan.skipped.has(key)) continue;
+        if (scan.excluded.has(key)) continue;
         const previous = scan.conversations[key];
         if (!previous) return true;
         const row = baseRows.get(key);
@@ -617,7 +625,7 @@ const planProject = Effect.fn("OssSync.plan")(function* (
         }
       }
       for (const key of scan.available.keys())
-        if (!scan.skipped.has(key) && !scan.conversations[key]) return true;
+        if (!scan.excluded.has(key) && !scan.conversations[key]) return true;
       return false;
     }).pipe(
       Effect.catchTags({
@@ -681,7 +689,7 @@ const applyProject = Effect.fn("OssSync.apply")(function* (
   const syncThread = (input: Parameters<typeof deps.threads.apply>[0]) =>
     deps.threads.apply(input).pipe(Effect.mapError(() => fail("conflict")));
   for (const key of scan.keys) {
-    if (scan.skipped.has(key)) continue;
+    if (scan.excluded.has(key)) continue;
     const entry = scan.available.get(key);
     const other = scan.rows.get(key);
     report?.({
@@ -974,6 +982,9 @@ const saveLink = Effect.fn("OssSync.saveLink")(function* (
     threads: scan.projectPreview.threads,
     files: scan.projectPreview.files,
     skipped: scan.projectPreview.skipped,
+    ...(scan.projectPreview.skippedThreads && {
+      skippedThreads: scan.projectPreview.skippedThreads,
+    }),
     conflicts: scan.projectPreview.conflicts,
   };
 });
@@ -1036,7 +1047,7 @@ export const syncProject = Effect.fn("OssSync.project")(function* (
   if (inspected?.impact && !target.confirmOverwrite) return yield* fail("overwrite");
   if (plan.alreadyUploaded && scan.head) {
     for (const key of scan.keys) {
-      if (scan.skipped.has(key)) continue;
+      if (scan.excluded.has(key)) continue;
       const row = scan.rows.get(key);
       const threadId = scan.available.get(key)?.threadId ?? scan.conversations[key]?.threadId;
       if (row && threadId) scan.conversations[key] = { threadId, messages: row.messages };

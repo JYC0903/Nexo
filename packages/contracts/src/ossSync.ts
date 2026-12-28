@@ -25,6 +25,23 @@ export const OssProjectTarget = Schema.Struct({
   direction: Schema.Literals(["upload", "download"]),
 });
 export type OssProjectTarget = typeof OssProjectTarget.Type;
+export const OssSkippedThread = Schema.Struct({
+  threadId: ThreadId,
+  title: field,
+  reason: Schema.Literals([
+    "busy",
+    "background",
+    "subagent",
+    "checkpoint",
+    "shared",
+    "workflow",
+    "handoff",
+    "empty",
+    "unavailable",
+  ]),
+});
+export type OssSkippedThread = typeof OssSkippedThread.Type;
+const skippedThreads = Schema.optionalKey(Schema.Array(OssSkippedThread));
 export const OssProjectBinding = Schema.Struct({
   projectId: ProjectId,
   cloudId: syncId,
@@ -37,6 +54,7 @@ export const OssProjectBinding = Schema.Struct({
   threads: Schema.optionalKey(NonNegativeInt),
   files: Schema.optionalKey(NonNegativeInt),
   skipped: Schema.optionalKey(NonNegativeInt),
+  skippedThreads,
   conflicts: Schema.optionalKey(NonNegativeInt),
 });
 export type OssProjectBinding = typeof OssProjectBinding.Type;
@@ -63,6 +81,7 @@ export const OssSyncTaskResult = Schema.Struct({
   result: Schema.Literals(["uploaded", "downloaded", "unchanged", "failed"]),
   reason: Schema.optionalKey(Schema.String),
   skipped: Schema.optionalKey(NonNegativeInt),
+  skippedThreads,
   finishedAt: Schema.String,
   continueThreadId: Schema.optionalKey(ThreadId),
 });
@@ -134,6 +153,7 @@ export const OssSyncSnapshot = Schema.Struct({
       bytes: NonNegativeInt,
       memories: NonNegativeInt,
       skipped: NonNegativeInt,
+      skippedThreads,
       conflicts: NonNegativeInt,
       pendingFiles: NonNegativeInt,
       gitMismatch: Schema.Boolean,

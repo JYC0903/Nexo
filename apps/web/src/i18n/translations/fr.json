@@ -23973,9 +23973,15 @@
   "d4decd287c02f8c8": ["Projets cloud non associés (", ["count"], ")"],
   "af05bc9ccaeec9c1": "Les fichiers et souvenirs sont vérifiés avant le transfert.",
   "4daf6cd7b3c94069": "Poursuivre la conversation",
-  "a94fe2699356a6e5": [
-    "Conversations ignorées : ",
-    ["count"],
-    ". Réessayez une fois les réponses en cours terminées."
-  ]
+  "18f109abcb225165": "Titre masqué",
+  "1ee19e633bbac94b": "Tour toujours en cours",
+  "47228c620fe9e89b": "Tâche en arrière-plan toujours en cours",
+  "a135739ac7b544b0": "Sous-agent toujours actif",
+  "aba3a05388e44079": "Enregistrement d’un point de contrôle",
+  "04ce8b882ff3c80b": "Aucun message à synchroniser",
+  "9588f99b05afa74d": "Conversation partagée ou liée",
+  "47a0e4da58551ef9": "Conversation d’un flux de travail",
+  "2e129e752b18faf4": "Conversation transférée ou en cours de transfert",
+  "82914f58ccb5416f": "Conversation indisponible pour la synchronisation",
+  "2ed8e1b8b058f449": "Conversations ignorées"
 }

@@ -23549,9 +23549,15 @@
   "d4decd287c02f8c8": ["Unlinked cloud projects (", ["count"], ")"],
   "af05bc9ccaeec9c1": "Files and memories are checked before a transfer.",
   "4daf6cd7b3c94069": "Continue conversation",
-  "a94fe2699356a6e5": [
-    "Conversations skipped: ",
-    ["count"],
-    ". Try again after active turns finish."
-  ]
+  "18f109abcb225165": "Title hidden",
+  "1ee19e633bbac94b": "Turn still in progress",
+  "47228c620fe9e89b": "Background task still running",
+  "a135739ac7b544b0": "Subagent still running",
+  "aba3a05388e44079": "Saving a checkpoint",
+  "04ce8b882ff3c80b": "No messages to sync",
+  "9588f99b05afa74d": "Shared or linked conversation",
+  "47a0e4da58551ef9": "Workflow conversation",
+  "2e129e752b18faf4": "Conversation handed off or in transfer",
+  "82914f58ccb5416f": "Conversation unavailable for sync",
+  "2ed8e1b8b058f449": "Skipped conversations"
 }

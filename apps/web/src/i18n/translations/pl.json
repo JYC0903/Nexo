@@ -25546,9 +25546,15 @@
   "d4decd287c02f8c8": ["Niepowiązane projekty w chmurze (", ["count"], ")"],
   "af05bc9ccaeec9c1": "Pliki i wspomnienia są sprawdzane przed transferem.",
   "4daf6cd7b3c94069": "Kontynuuj rozmowę",
-  "a94fe2699356a6e5": [
-    "Pominięte rozmowy: ",
-    ["count"],
-    ". Spróbuj ponownie po zakończeniu aktywnych tur."
-  ]
+  "18f109abcb225165": "Tytuł ukryty",
+  "1ee19e633bbac94b": "Tura wciąż trwa",
+  "47228c620fe9e89b": "Zadanie w tle wciąż trwa",
+  "a135739ac7b544b0": "Podagent nadal działa",
+  "aba3a05388e44079": "Zapisywanie punktu kontrolnego",
+  "04ce8b882ff3c80b": "Brak wiadomości do synchronizacji",
+  "9588f99b05afa74d": "Rozmowa udostępniona lub powiązana",
+  "47a0e4da58551ef9": "Rozmowa w ramach przepływu pracy",
+  "2e129e752b18faf4": "Rozmowa przekazana lub w trakcie przekazywania",
+  "82914f58ccb5416f": "Rozmowa niedostępna do synchronizacji",
+  "2ed8e1b8b058f449": "Pominięte rozmowy"
 }

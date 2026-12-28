@@ -12,6 +12,7 @@ import {
   syncPhaseLabel,
   syncProgressSummary,
 } from "./settings/OssSync.logic";
+import { OssSkippedThreads } from "./settings/OssSkippedThreads";
 import { stackedThreadToast, toastManager } from "./ui/toast";
 
 function progressDescription(
@@ -36,13 +37,18 @@ function resultToast(result: OssSyncTaskResult, gt: ReturnType<typeof useGT>) {
         ? gt`Fetch failed`
         : gt`Fetch finished`;
   const title = `${result.title || result.projectId} · ${verb}`;
-  const description = failed
-    ? syncFailure(result.reason, gt)
-    : result.skipped
-      ? gt`Conversations skipped: ${{ count: result.skipped }}. Try again after active turns finish.`
-      : (syncMessage(result.result, gt) ?? gt`Done`);
+  const description = failed ? (
+    syncFailure(result.reason, gt)
+  ) : result.skipped ? (
+    <>
+      {gt`Skipped conversations`} ({result.skipped})
+      <OssSkippedThreads threads={result.skippedThreads} />
+    </>
+  ) : (
+    (syncMessage(result.result, gt) ?? gt`Done`)
+  );
   return stackedThreadToast({
-    type: failed ? "error" : "success",
+    type: failed ? "error" : result.skipped ? "warning" : "success",
     title,
     description,
     timeout: failed ? 0 : 8_000,

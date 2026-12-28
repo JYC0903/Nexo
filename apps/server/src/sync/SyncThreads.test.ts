@@ -120,7 +120,10 @@ it.effect("imports and appends text exactly once without running the model", () 
     const projections = yield* ProjectionStore.ProjectionStoreV2;
     const threadId = yield* sync.apply(input);
     assert.equal(yield* sync.apply(input), threadId);
-    assert.deepEqual(yield* sync.list(input.projectId), [threadId]);
+    assert.deepEqual(
+      (yield* sync.list(input.projectId)).map(({ id }) => id),
+      [threadId],
+    );
     assert.deepEqual((yield* sync.read(threadId)).messages, [...input.messages]);
     const update = {
       ...input,
@@ -256,7 +259,8 @@ it.effect("blocks active threads and hands off only the new suffix to the next n
     });
     const update = { ...input, threadId, baseCount: 1 };
     assert.equal((yield* Effect.flip(sync.apply(update)))._tag, "SyncThreadError");
-    assert.equal((yield* Effect.flip(sync.read(threadId, "upload")))._tag, "SyncThreadError");
+    const busy = yield* Effect.flip(sync.read(threadId, "upload"));
+    assert.equal(busy._tag === "SyncThreadError" && busy.skipReason, "busy");
     const command = {
       ...tool,
       id: TurnItemId.make("server"),
@@ -274,7 +278,8 @@ it.effect("blocks active threads and hands off only the new suffix to the next n
       ],
     });
     assert.deepEqual((yield* sync.read(threadId, "upload")).messages, [input.messages[0]]);
-    assert.equal((yield* Effect.flip(sync.read(threadId, "download")))._tag, "SyncThreadError");
+    const background = yield* Effect.flip(sync.read(threadId, "download"));
+    assert.equal(background._tag === "SyncThreadError" && background.skipReason, "background");
     assert.equal((yield* Effect.flip(sync.apply(update)))._tag, "SyncThreadError");
     yield* sink.write({
       events: [
@@ -424,7 +429,10 @@ it.effect("repairs a root-only import in place without losing a native continuat
       after.contextHandoffs[0]?.history?.messages.map((m) => m.text),
       fixed.map((m) => m.text),
     );
-    assert.deepEqual(yield* sync.list(input.projectId), [threadId]);
+    assert.deepEqual(
+      (yield* sync.list(input.projectId)).map(({ id }) => id),
+      [threadId],
+    );
   }).pipe(Effect.provide(layer)),
 );
 
@@ -520,7 +528,7 @@ it.effect(
         false,
       );
       assert.equal(result.result, "unchanged");
-      const ids = yield* threads.list(projectId);
+      const ids = (yield* threads.list(projectId)).map(({ id }) => id);
       assert.equal(ids.length, 2);
       const synced = yield* Effect.forEach(ids, (id) => threads.read(id));
       assert.deepEqual(synced.map((t) => t.messages.length).sort(), [2, 3]);
@@ -579,7 +587,10 @@ it.effect(
         );
       });
       assert.equal((yield* fetchRename).result, "downloaded");
-      assert.deepEqual(yield* threads.list(projectId), ids);
+      assert.deepEqual(
+        (yield* threads.list(projectId)).map(({ id }) => id),
+        ids,
+      );
       assert.deepEqual(
         yield* Effect.forEach(ids, (id) => threads.read(id)),
         synced.map((thread) =>
@@ -645,6 +656,9 @@ it.effect(
       assert.equal(yield* sync.apply(branch), imported);
       assert.deepEqual((yield* sync.read(threadId)).messages, [...input.messages]);
       assert.deepEqual((yield* sync.read(imported)).messages, cloud);
-      assert.sameMembers(yield* sync.list(input.projectId), [threadId, imported]);
+      assert.sameMembers(
+        (yield* sync.list(input.projectId)).map(({ id }) => id),
+        [threadId, imported],
+      );
     }).pipe(Effect.provide(layer)),
 );

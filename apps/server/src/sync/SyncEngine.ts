@@ -18,9 +18,8 @@ import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 
 import type { ServerSecretStore } from "../auth/ServerSecretStore.ts";
-import { isSensitiveMemory } from "../memory/memoryText.ts";
 import type { ProjectOperationError } from "../project/ProjectService.ts";
-import { fail, failure, io } from "./SyncIO.ts";
+import { fail, failure, io, syncLabel } from "./SyncIO.ts";
 import { syncProject, type ProjectDeps } from "./ProjectSync.ts";
 import { projectArchive } from "./ProjectArchive.ts";
 import {
@@ -64,6 +63,7 @@ const snapshot = (state?: SyncState): OssSyncSnapshot => ({
       ...(project.threads !== undefined && { threads: project.threads }),
       ...(project.files !== undefined && { files: project.files }),
       ...(project.skipped !== undefined && { skipped: project.skipped }),
+      ...(project.skippedThreads && { skippedThreads: project.skippedThreads }),
       ...(project.conflicts !== undefined && { conflicts: project.conflicts }),
     })) ?? [],
   result: "ok",
@@ -154,15 +154,8 @@ export const makeEngine = Effect.fn("OssSync.make")(function* (
     };
     active = task;
     publish();
-    const credentials = [
-      state.config.accessKeyId,
-      state.config.accessKeySecret,
-      state.config.recoveryKey,
-    ];
     const report = (value: OssProjectProgress) => {
-      const sensitive =
-        credentials.some((secret) => value.item.includes(secret)) || isSensitiveMemory(value.item);
-      const item = sensitive ? "" : value.item.slice(0, 512);
+      const item = syncLabel(value.item, state.config);
       const { phase, item: previous, recent = [] } = task.progress;
       const completed =
         previous &&
@@ -214,6 +207,9 @@ export const makeEngine = Effect.fn("OssSync.make")(function* (
           result: data.result === "ok" ? "unchanged" : data.result,
           finishedAt: DateTime.formatIso(yield* DateTime.now),
           skipped: data.projectPreview.skipped,
+          ...(data.projectPreview.skippedThreads && {
+            skippedThreads: data.projectPreview.skippedThreads,
+          }),
           ...(data.continueThreadId ? { continueThreadId: data.continueThreadId } : {}),
         };
         recentResults = [lastResult, ...recentResults].slice(0, 20);

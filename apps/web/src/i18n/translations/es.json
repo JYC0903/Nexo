@@ -23865,9 +23865,15 @@
   "d4decd287c02f8c8": ["Proyectos sin vincular en la nube (", ["count"], ")"],
   "af05bc9ccaeec9c1": "Se comprueban los archivos y recuerdos antes de la transferencia.",
   "4daf6cd7b3c94069": "Continuar conversación",
-  "a94fe2699356a6e5": [
-    "Conversaciones omitidas: ",
-    ["count"],
-    ". Inténtalo de nuevo cuando terminen los turnos activos."
-  ]
+  "18f109abcb225165": "Título oculto",
+  "1ee19e633bbac94b": "Turno aún en curso",
+  "47228c620fe9e89b": "Tarea en segundo plano aún en curso",
+  "a135739ac7b544b0": "Subagente aún en ejecución",
+  "aba3a05388e44079": "Guardando un punto de control",
+  "04ce8b882ff3c80b": "No hay mensajes para sincronizar",
+  "9588f99b05afa74d": "Conversación compartida o vinculada",
+  "47a0e4da58551ef9": "Conversación de un flujo de trabajo",
+  "2e129e752b18faf4": "Conversación transferida o en proceso de transferencia",
+  "82914f58ccb5416f": "Conversación no disponible para sincronización",
+  "2ed8e1b8b058f449": "Conversaciones omitidas"
 }

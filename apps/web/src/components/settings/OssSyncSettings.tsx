@@ -6,6 +6,7 @@ import type {
   OssProjectProgress,
 } from "@t3tools/contracts";
 import { useGT } from "gt-react";
+import { OssSkippedThreads } from "./OssSkippedThreads";
 import { Link } from "@tanstack/react-router";
 import { CloudIcon } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
@@ -113,6 +114,7 @@ function OssSyncPanel({ environmentId, view }: { environmentId: EnvironmentId; v
       className={notice.error ? "text-sm text-destructive" : "text-sm text-muted-foreground"}
     >
       {notice.message}
+      {!notice.error && <OssSkippedThreads threads={snapshot?.projectPreview?.skippedThreads} />}
     </p>
   ) : null;
 

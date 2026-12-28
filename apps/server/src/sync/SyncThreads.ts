@@ -10,6 +10,7 @@ import {
   type OrchestrationV2ConversationMessage,
   type OrchestrationV2DomainEvent,
   type OrchestrationV2TurnItem,
+  OssSkippedThread,
   type ProjectId,
   ProviderInstanceId,
   resolveProjectProviderInstanceEnabled,
@@ -37,6 +38,7 @@ import { sameAttachments, type SyncMessage } from "./SyncArchive.ts";
 
 export class SyncThreadError extends Schema.TaggedError<SyncThreadError>()("SyncThreadError", {
   reason: Schema.String,
+  skipReason: Schema.optionalKey(OssSkippedThread.fields.reason),
 }) {
   override get message(): string {
     return this.reason;
@@ -90,31 +92,27 @@ export const makeSyncThreads = Effect.gen(function* () {
       },
     );
     const { thread, runs, nodes } = records;
+    const skip = (skipReason: OssSkippedThread["reason"]) =>
+      new SyncThreadError({ reason: "This conversation is not available for sync.", skipReason });
     if (
       thread.archivedAt != null ||
       thread.deletedAt != null ||
-      thread.linkOrigin != null ||
-      thread.guestShare != null ||
-      thread.workflowRun != null ||
       isDelegatedAppThread(thread) ||
-      !isListedThreadLineage(thread.lineage) ||
-      (thread.handoff != null && thread.handoff.state !== "failed")
+      !isListedThreadLineage(thread.lineage)
     )
-      return yield* new SyncThreadError({ reason: "This conversation is not available for sync." });
+      return yield* skip("unavailable");
+    if (thread.linkOrigin != null || thread.guestShare != null) return yield* skip("shared");
+    if (thread.workflowRun != null) return yield* skip("workflow");
+    if (thread.handoff != null && thread.handoff.state !== "failed") return yield* skip("handoff");
 
     const shell = yield* threads.getThreadShell(threadId);
-    if (
-      !shell ||
-      // A dev server may outlive its turn. Only uploads can snapshot the settled
-      // dialogue without replacing the conversation that owns the command.
-      shell.pendingBackgroundTasks?.some((task) => !upload || task.kind !== "command") ||
-      shell.runningSubagentCount ||
-      (yield* threads.getWorkspaceMoveBlocker(records)) !== null
-    ) {
-      return yield* new SyncThreadError({
-        reason: "Wait for the conversation to finish before syncing.",
-      });
-    }
+    if (!shell) return yield* skip("unavailable");
+    // Only uploads can snapshot a settled conversation with a background command.
+    if (shell.pendingBackgroundTasks?.some((task) => !upload || task.kind !== "command"))
+      return yield* skip("background");
+    if (shell.runningSubagentCount) return yield* skip("subagent");
+    const blocker = yield* threads.getWorkspaceMoveBlocker(records);
+    if (blocker) return yield* skip(blocker === "checkpoint-capture" ? "checkpoint" : "busy");
     const roots = new Map(
       runs
         .filter(
@@ -418,6 +416,6 @@ export const makeSyncThreads = Effect.gen(function* () {
   const list = (projectId: ProjectId) =>
     threads
       .listProjectThreads({ projectId, includeSubagents: false })
-      .pipe(Effect.map((entries) => entries.map(({ id }) => id)));
+      .pipe(Effect.map((entries) => entries.map(({ id, title }) => ({ id, title }))));
   return { read, apply, list };
 });

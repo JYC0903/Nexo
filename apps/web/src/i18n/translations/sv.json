@@ -23690,9 +23690,15 @@
   "d4decd287c02f8c8": ["Ej länkade molnprojekt (", ["count"], ")"],
   "af05bc9ccaeec9c1": "Filer och minnen kontrolleras före överföring.",
   "4daf6cd7b3c94069": "Fortsätt konversationen",
-  "a94fe2699356a6e5": [
-    "Överhoppade konversationer: ",
-    ["count"],
-    ". Försök igen när pågående svar är klara."
-  ]
+  "18f109abcb225165": "Dold titel",
+  "1ee19e633bbac94b": "Svar pågår fortfarande",
+  "47228c620fe9e89b": "Bakgrundsuppgiften körs fortfarande",
+  "a135739ac7b544b0": "Underagenten körs fortfarande",
+  "aba3a05388e44079": "Sparar en kontrollpunkt",
+  "04ce8b882ff3c80b": "Inga meddelanden att synkronisera",
+  "9588f99b05afa74d": "Delad eller länkad konversation",
+  "47a0e4da58551ef9": "Konversation i ett arbetsflöde",
+  "2e129e752b18faf4": "Konversationen har överförts eller överförs nu",
+  "82914f58ccb5416f": "Konversationen kan inte synkroniseras",
+  "2ed8e1b8b058f449": "Överhoppade konversationer"
 }

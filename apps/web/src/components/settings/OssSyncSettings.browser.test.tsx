@@ -223,6 +223,47 @@ it.each([340, 1280])(
   },
 );
 
+it.each([340, 1280])(
+  "shows skipped conversations in the pending list and quick sync at %i px",
+  async (width) => {
+    const previous = { width: window.innerWidth, height: window.innerHeight };
+    await using _restore = {
+      [Symbol.asyncDispose]: () => page.viewport(previous.width, previous.height),
+    };
+    await page.viewport(width, 844);
+    const skippedThreads = [
+      {
+        threadId: ThreadId.make("thread-1"),
+        title: "季度业务指标分析与下季度工作计划",
+        reason: "busy" as const,
+      },
+      { threadId: ThreadId.make("thread-2"), title: "", reason: "checkpoint" as const },
+    ];
+    using _rpc = vi.spyOn(ossSync, "run").mockReturnValue(
+      success({
+        ...remoteUpdate,
+        projectBindings: [{ ...projectBinding, skipped: 2, skippedThreads }],
+        cloudProjects: remoteUpdate.cloudProjects.map((project) => ({
+          ...project,
+          hasUpdates: false,
+        })),
+      }),
+    );
+    await using screen = await render(settings({ view: "manager" }), { locale: "zh" });
+    const list = screen.getByRole("list", { name: "跳过的会话" });
+    await expect.element(list).toBeVisible();
+    expect(list.element().textContent).toContain(
+      "季度业务指标分析与下季度工作计划 · 本轮对话尚未结束",
+    );
+    expect(list.element().textContent).toContain("标题已隐藏 · 正在保存检查点");
+    expect(list.element().scrollWidth).toBeLessThanOrEqual(list.element().clientWidth);
+    await screen.getByRole("button", { name: /Office/ }).click();
+    await expect
+      .element(page.getByRole("dialog").getByText("季度业务指标分析与下季度工作计划"))
+      .toBeVisible();
+  },
+);
+
 it("does not treat approval of a large fetch as consent to replace local data", async () => {
   const large = { ...projectPreview, overLimit: { files: { actual: 10001, limit: 10000 } } };
   const detailed = {
@@ -320,7 +361,15 @@ it("keeps test separate from save, requires backup and discards all secret field
 });
 
 it("uploads the selected local project after an internal preview and detects its mode", async () => {
-  const fullPreview = { ...projectPreview, mode: "full" as const };
+  const fullPreview = {
+    ...projectPreview,
+    mode: "full" as const,
+    skipped: 2,
+    skippedThreads: [
+      { threadId: ThreadId.make("thread-3"), title: "Draft proposal", reason: "busy" as const },
+      { threadId: ThreadId.make("thread-4"), title: "New outline", reason: "empty" as const },
+    ],
+  };
   using rpc = vi
     .spyOn(ossSync, "run")
     .mockReturnValueOnce(success())
@@ -350,6 +399,10 @@ it("uploads the selected local project after an internal preview and detects its
   ]);
   await expect.element(button("Done")).toBeVisible();
   expect(screen.container.textContent).toContain("Uploaded to OSS.");
+  const skipped = screen.getByRole("list", { name: "Skipped conversations" });
+  await expect.element(skipped).toBeVisible();
+  expect(skipped.element().textContent).toContain("Draft proposal · Turn still in progress");
+  expect(skipped.element().textContent).toContain("New outline · No messages to sync");
   await button("Done").click();
   await expect.element(screen.getByRole("checkbox", { name: "Office" })).not.toBeChecked();
   expect(screen.container.textContent).toContain("Already linked");
@@ -534,7 +587,13 @@ it("links the chosen cloud project once, reuses both IDs and keeps only project 
   };
   const linked = {
     projectBindings: [projectBinding],
-    projectPreview: { ...projectPreview, conflicts: 1 },
+    projectPreview: {
+      ...projectPreview,
+      conflicts: 1,
+      skippedThreads: [
+        { threadId: ThreadId.make("thread-5"), title: "周报", reason: "background" as const },
+      ],
+    },
     result: "downloaded" as const,
   };
   using rpc = vi
@@ -562,6 +621,9 @@ it("links the chosen cloud project once, reuses both IDs and keeps only project 
   expect(button("预览项目").query()).toBeNull();
   await button("下载并绑定").click();
   await expect.element(screen.getByText(/项目同步完成/)).toBeVisible();
+  expect(screen.getByRole("list", { name: "跳过的会话" }).element().textContent).toContain(
+    "周报 · 后台任务仍在运行",
+  );
   await page.getByRole("checkbox", { name: /cccccccc/ }).click();
   await button("获取所选项目（1）").click();
   await button("本地项目").click();

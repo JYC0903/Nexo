@@ -1,7 +1,16 @@
-import { OssSyncError } from "@t3tools/contracts";
+import { OssSyncError, type OssSyncConfig } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
+import { isSensitiveMemory } from "../memory/memoryText.ts";
 import { OssStoreError } from "./OssStore.ts";
+
+export function syncLabel(value: string, config: OssSyncConfig) {
+  const sensitive =
+    [config.accessKeyId, config.accessKeySecret, config.recoveryKey].some(
+      (secret) => secret && value.includes(secret),
+    ) || isSensitiveMemory(value);
+  return sensitive ? "" : value.slice(0, 512);
+}
 
 export const fail = (reason: OssSyncError["reason"]) => new OssSyncError({ reason });
 const isSyncError = Schema.is(OssSyncError);

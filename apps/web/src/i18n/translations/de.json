@@ -23928,9 +23928,15 @@
   "d4decd287c02f8c8": ["Nicht verknüpfte Cloud-Projekte (", ["count"], ")"],
   "af05bc9ccaeec9c1": "Dateien und Erinnerungen werden vor der Übertragung geprüft.",
   "4daf6cd7b3c94069": "Chat fortsetzen",
-  "a94fe2699356a6e5": [
-    "Übersprungene Chats: ",
-    ["count"],
-    ". Versuche es nach Abschluss der laufenden Antworten erneut."
-  ]
+  "18f109abcb225165": "Titel ausgeblendet",
+  "1ee19e633bbac94b": "Antwort noch in Arbeit",
+  "47228c620fe9e89b": "Hintergrundaufgabe läuft noch",
+  "a135739ac7b544b0": "Unteragent läuft noch",
+  "aba3a05388e44079": "Kontrollpunkt wird gespeichert",
+  "04ce8b882ff3c80b": "Keine Nachrichten zum Synchronisieren",
+  "9588f99b05afa74d": "Geteilte oder verknüpfte Unterhaltung",
+  "47a0e4da58551ef9": "Workflow-Unterhaltung",
+  "2e129e752b18faf4": "Unterhaltung übergeben oder in Übertragung",
+  "82914f58ccb5416f": "Unterhaltung kann nicht synchronisiert werden",
+  "2ed8e1b8b058f449": "Übersprungene Unterhaltungen"
 }

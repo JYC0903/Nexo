@@ -10,6 +10,7 @@ import type {
 } from "@t3tools/contracts";
 import { Link } from "@tanstack/react-router";
 import { useGT } from "gt-react";
+import { OssSkippedThreads } from "./OssSkippedThreads";
 import {
   CloudAlertIcon,
   CloudCheckIcon,
@@ -100,6 +101,7 @@ function LocalProjectSyncControl({
   const [pending, setPending] = useState(false);
   const [feedback, setFeedback] = useState<{
     message: string;
+    skippedThreads?: OssProjectBinding["skippedThreads"];
     error?: boolean;
     threadId?: ThreadId;
   } | null>(null);
@@ -175,13 +177,14 @@ function LocalProjectSyncControl({
       const skipped = result.projectPreview?.skipped;
       const messages = [
         skipped
-          ? gt`Conversations skipped: ${{ count: skipped }}. Try again after active turns finish.`
+          ? gt`Skipped conversations` + " (" + skipped + ")"
           : (syncMessage(result.result, gt) ?? gt`Done`),
       ];
       if (result.projectPreview?.gitMismatch)
         messages.push(gt`Git differs on this device. Fetching sync data does not change Git.`);
       setFeedback({
         message: messages.join(" "),
+        skippedThreads: result.projectPreview?.skippedThreads,
         ...(result.continueThreadId ? { threadId: result.continueThreadId } : {}),
       });
     } finally {
@@ -252,12 +255,16 @@ function LocalProjectSyncControl({
               className={feedback.error ? "text-error" : "text-muted-foreground"}
             >
               {feedback.message}
+              <OssSkippedThreads threads={feedback.skippedThreads} />
             </p>
           ) : !progress && (latest?.reason || binding?.lastError) ? (
             <p role="alert" className="text-error">
               {syncFailure(latest?.reason ?? binding?.lastError, gt)}
             </p>
           ) : null}
+          {!progress && !feedback && state === "skipped" && (
+            <OssSkippedThreads threads={binding?.skippedThreads} />
+          )}
           <div className="flex flex-wrap gap-1.5">
             {configured ? (
               <>

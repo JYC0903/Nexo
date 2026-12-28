@@ -76,7 +76,7 @@ const setup = Effect.gen(function* () {
     const threadId = ThreadId.make(name + "-thread");
     const messages: SyncMessage[] = [];
     const branches = new Map<ThreadId, SyncMessage[]>();
-    const activity = { busy: false };
+    const activity = { busy: false, title: "Draft proposal" };
     const values = new Map<string, Uint8Array>();
     const databaseDirectory = yield* fs.makeTempDirectoryScoped({ prefix: "nexo-sync-db-" });
     const deviceContext = yield* Layer.build(
@@ -107,10 +107,16 @@ const setup = Effect.gen(function* () {
       },
       store: () => store,
       threads: {
-        list: () => Effect.sync(() => [...(messages.length ? [threadId] : []), ...branches.keys()]),
+        list: () =>
+          Effect.sync(() =>
+            [...(messages.length ? [threadId] : []), ...branches.keys()].map((id) => ({
+              id,
+              title: activity.title,
+            })),
+          ),
         read: (id) =>
           activity.busy
-            ? Effect.fail(new SyncThreadError({ reason: "busy" }))
+            ? Effect.fail(new SyncThreadError({ reason: "busy", skipReason: "busy" }))
             : Effect.sync(() => {
                 const history = id === threadId ? messages : branches.get(id)!;
                 return {
@@ -700,6 +706,66 @@ it.effect("restores confirmed project and thread notes without changing local ca
     );
     assert.equal(rejected.reason, "sensitive");
   }).pipe(Effect.provide(layer)),
+);
+
+it.effect("does not count a deleted binding or re-import it when syncing a replacement", () =>
+  Effect.gen(function* () {
+    const { a, b } = yield* setup;
+    yield* a.save;
+    yield* b.save;
+    a.messages.push(message(0));
+    const cloudId = (yield* a.project()).projectBindings![0]!.cloudId;
+    a.messages.length = 0;
+    a.branches.set(ThreadId.make("restored"), [message(0), message(1)]);
+    for (const direction of ["upload", "download", "upload"] as const) {
+      const result = yield* a.project(direction);
+      assert.equal(result.projectPreview?.threads, 1);
+      assert.equal(result.projectPreview?.skipped, 0);
+      assert.equal(result.lastResult?.skipped, 0);
+      assert.isUndefined(result.projectBindings?.[0]?.skippedThreads);
+      assert.isEmpty(a.messages);
+      assert.equal(a.branches.size, 1);
+    }
+    yield* b.project("download", cloudId);
+    assert.deepEqual([b.messages, ...b.branches.values()].map((m) => m.length).sort(), [1, 2]);
+  }).pipe(Effect.provide(layer)),
+);
+
+it.effect(
+  "reports actual skip reasons through preview, history and binding, clears them on retry",
+  () =>
+    Effect.gen(function* () {
+      const { a } = yield* setup;
+      yield* a.save;
+      a.messages.push(message(0));
+      yield* a.project();
+      a.activity.busy = true;
+      const expected = [{ threadId: a.threadId, title: "Draft proposal", reason: "busy" as const }];
+      assert.deepEqual((yield* a.preview("upload")).projectPreview?.skippedThreads, expected);
+      const result = yield* a.project();
+      assert.equal(result.projectPreview?.skipped, 1);
+      assert.deepEqual(result.projectPreview?.skippedThreads, expected);
+      assert.deepEqual(result.lastResult?.skippedThreads, expected);
+      assert.deepEqual(
+        (yield* a.run({ type: "status" })).projectBindings?.[0]?.skippedThreads,
+        expected,
+      );
+      a.activity.title = "Do not show " + config.accessKeySecret;
+      assert.deepEqual((yield* a.preview("download")).projectPreview?.skippedThreads, [
+        { threadId: a.threadId, title: "", reason: "busy" },
+      ]);
+      a.activity.busy = false;
+      a.activity.title = "Empty draft";
+      a.branches.set(ThreadId.make("empty"), []);
+      assert.deepEqual((yield* a.preview("upload")).projectPreview?.skippedThreads, [
+        { threadId: ThreadId.make("empty"), title: "Empty draft", reason: "empty" },
+      ]);
+      a.branches.clear();
+      const retried = yield* a.project();
+      assert.equal(retried.projectPreview?.skipped, 0);
+      assert.isUndefined(retried.projectBindings?.[0]?.skippedThreads);
+      assert.isUndefined(retried.lastResult?.skippedThreads);
+    }).pipe(Effect.provide(layer)),
 );
 
 it.effect(

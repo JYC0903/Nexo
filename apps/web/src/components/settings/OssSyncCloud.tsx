@@ -18,6 +18,7 @@ import {
 import { Link } from "@tanstack/react-router";
 import { isNetworkPath, isPosixAbsolutePath } from "@t3tools/shared/path";
 import { useGT } from "gt-react";
+import { OssSkippedThreads } from "./OssSkippedThreads";
 import { useEffect, useRef, useState } from "react";
 
 import { newProjectId } from "~/lib/utils";
@@ -35,7 +36,12 @@ import { LocalProjectPicker } from "./OssSyncProjectPicker";
 
 type CloudProject = NonNullable<OssSyncSnapshot["cloudProjects"]>[number];
 type Destination = { projectId: ProjectId } | { folder?: string };
-type Outcome = { error?: boolean; message: string; threadId?: ThreadId };
+type Outcome = {
+  skippedThreads?: OssProjectBinding["skippedThreads"];
+  error?: boolean;
+  message: string;
+  threadId?: ThreadId;
+};
 
 const titleKey = (title: string) => title.trim().normalize("NFC").toLowerCase();
 const labelFor = (item: CloudProject) => item.title + " · " + item.cloudId.slice(0, 8);
@@ -277,6 +283,7 @@ export function OssSyncCloud({
       setOutcomes((previous) =>
         new Map(previous).set(cloudId, {
           message,
+          skippedThreads: preview?.skippedThreads,
           error: !!error,
           ...(threadId ? { threadId } : {}),
         }),
@@ -334,6 +341,7 @@ export function OssSyncCloud({
               }
             >
               {outcome.message}
+              <OssSkippedThreads threads={outcome.skippedThreads} />
               {outcome.threadId && (
                 <Link
                   to="/$environmentId/$threadId"
