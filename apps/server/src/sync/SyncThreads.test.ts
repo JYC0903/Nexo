@@ -256,15 +256,42 @@ it.effect("blocks active threads and hands off only the new suffix to the next n
     });
     const update = { ...input, threadId, baseCount: 1 };
     assert.equal((yield* Effect.flip(sync.apply(update)))._tag, "SyncThreadError");
-    assert.equal((yield* Effect.flip(sync.read(threadId)))._tag, "SyncThreadError");
-    yield* sink.write({ events: [Fixtures.runEvent("completed", "run.updated", run)] });
+    assert.equal((yield* Effect.flip(sync.read(threadId, "upload")))._tag, "SyncThreadError");
+    const command = {
+      ...tool,
+      id: TurnItemId.make("server"),
+      type: "command_execution" as const,
+      status: "running" as const,
+      completedAt: null,
+      input: "start-dev-server",
+      output: "listening",
+      completionWake: "always" as const,
+    };
+    yield* sink.write({
+      events: [
+        Fixtures.turnItemUpdatedEvent("server-started", command),
+        Fixtures.runEvent("completed", "run.updated", run),
+      ],
+    });
+    assert.deepEqual((yield* sync.read(threadId, "upload")).messages, [input.messages[0]]);
+    assert.equal((yield* Effect.flip(sync.read(threadId, "download")))._tag, "SyncThreadError");
+    assert.equal((yield* Effect.flip(sync.apply(update)))._tag, "SyncThreadError");
+    yield* sink.write({
+      events: [
+        Fixtures.turnItemUpdatedEvent("server-stopped", {
+          ...command,
+          status: "completed",
+          completedAt: now,
+        }),
+      ],
+    });
     assert.equal(yield* sync.apply(update), threadId);
     assert.deepEqual((yield* sync.read(threadId)).messages, [...input.messages]);
     const projection = yield* projections.getThreadProjection(threadId);
     assert.equal(projection.runs.length, 1);
     assert.deepEqual(
       projection.turnItems.map((i) => i.type),
-      ["user_message", "dynamic_tool", "assistant_message"],
+      ["user_message", "dynamic_tool", "command_execution", "assistant_message"],
     );
     assert.equal(projection.contextHandoffs.length, 1);
     const handoff = projection.contextHandoffs[0];
@@ -495,7 +522,7 @@ it.effect(
       assert.equal(result.result, "unchanged");
       const ids = yield* threads.list(projectId);
       assert.equal(ids.length, 2);
-      const synced = yield* Effect.forEach(ids, threads.read);
+      const synced = yield* Effect.forEach(ids, (id) => threads.read(id));
       assert.deepEqual(synced.map((t) => t.messages.length).sort(), [2, 3]);
       assert.equal(objects.size, 4);
 
@@ -554,7 +581,7 @@ it.effect(
       assert.equal((yield* fetchRename).result, "downloaded");
       assert.deepEqual(yield* threads.list(projectId), ids);
       assert.deepEqual(
-        yield* Effect.forEach(ids, threads.read),
+        yield* Effect.forEach(ids, (id) => threads.read(id)),
         synced.map((thread) =>
           thread.title === "First" ? { ...thread, title: "Renamed first" } : thread,
         ),

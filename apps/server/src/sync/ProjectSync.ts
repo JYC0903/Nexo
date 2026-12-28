@@ -232,7 +232,7 @@ const scanProject = Effect.fn("OssSync.scan")(function* (
     const key = identity.get(threadId) ?? legacy.streamId("thread", projectId, threadId);
     if (pullOnly && !rows.has(key)) continue;
     const localThread = yield* deps.threads
-      .read(threadId)
+      .read(threadId, direction)
       .pipe(Effect.asSome, Effect.catchTags({ SyncThreadError: () => Effect.succeedNone }));
     if (Option.isNone(localThread) || !localThread.value.messages.length) {
       skipped.add(key);
@@ -673,7 +673,9 @@ const applyProject = Effect.fn("OssSync.apply")(function* (
       item: entry?.title ?? other?.title ?? "",
     });
     const here = entry
-      ? yield* deps.threads.read(entry.threadId).pipe(Effect.mapError(() => fail("busy")))
+      ? yield* deps.threads
+          .read(entry.threadId, direction)
+          .pipe(Effect.mapError(() => fail("busy")))
       : undefined;
     const messages = here?.messages ?? [];
     if (

@@ -81,7 +81,7 @@ export const makeSyncThreads = Effect.gen(function* () {
     Effect.provide(ContextHandoffService.layer.pipe(Layer.provide(IdAllocator.layer))),
   );
 
-  const load = Effect.fn("SyncThreads.load")(function* (threadId: ThreadId) {
+  const load = Effect.fn("SyncThreads.load")(function* (threadId: ThreadId, upload = false) {
     const records = yield* threads.getThreadRecords(
       threadId,
       ["messages", "runs", "runtimeRequests", "nodes"],
@@ -105,7 +105,9 @@ export const makeSyncThreads = Effect.gen(function* () {
     const shell = yield* threads.getThreadShell(threadId);
     if (
       !shell ||
-      shell.pendingBackgroundTasks?.length ||
+      // A dev server may outlive its turn. Only uploads can snapshot the settled
+      // dialogue without replacing the conversation that owns the command.
+      shell.pendingBackgroundTasks?.some((task) => !upload || task.kind !== "command") ||
       shell.runningSubagentCount ||
       (yield* threads.getWorkspaceMoveBlocker(records)) !== null
     ) {
@@ -174,8 +176,11 @@ export const makeSyncThreads = Effect.gen(function* () {
     return { thread, runs, messages, rawMessages, legacyIndices, messageIds };
   });
 
-  const read = Effect.fn("SyncThreads.read")(function* (threadId: ThreadId) {
-    const { thread, messages, legacyIndices } = yield* load(threadId);
+  const read = Effect.fn("SyncThreads.read")(function* (
+    threadId: ThreadId,
+    direction?: "upload" | "download",
+  ) {
+    const { thread, messages, legacyIndices } = yield* load(threadId, direction === "upload");
     return { title: thread.title, projectId: thread.projectId, messages, legacyIndices };
   });
 
