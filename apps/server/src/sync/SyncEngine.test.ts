@@ -75,7 +75,7 @@ const setup = Effect.gen(function* () {
     const projectId = ProjectId.make(name);
     const threadId = ThreadId.make(name + "-thread");
     const messages: SyncMessage[] = [];
-    let threadRemoved = false;
+    const branches = new Map<ThreadId, SyncMessage[]>();
     const activity = { busy: false };
     const values = new Map<string, Uint8Array>();
     const databaseDirectory = yield* fs.makeTempDirectoryScoped({ prefix: "nexo-sync-db-" });
@@ -107,35 +107,33 @@ const setup = Effect.gen(function* () {
       },
       store: () => store,
       threads: {
-        list: () => Effect.sync(() => (!threadRemoved && messages.length ? [threadId] : [])),
-        read: () =>
-          activity.busy || threadRemoved
+        list: () => Effect.sync(() => [...(messages.length ? [threadId] : []), ...branches.keys()]),
+        read: (id) =>
+          activity.busy
             ? Effect.fail(new SyncThreadError({ reason: "busy" }))
-            : Effect.sync(() => ({
-                projectId,
-                title: "private token: example",
-                messages,
-                legacyIndices: messages.flatMap((m, i) => (m.role === "user" ? [i] : [])),
-              })),
+            : Effect.sync(() => {
+                const history = id === threadId ? messages : branches.get(id)!;
+                return {
+                  projectId,
+                  title: "private token: example",
+                  messages: history,
+                  legacyIndices: history.flatMap((m, i) => (m.role === "user" ? [i] : [])),
+                };
+              }),
         apply: (input) =>
           Effect.sync(() => {
             assert.equal(input.projectId, projectId);
-            assert.equal(input.baseCount, messages.length);
-            if (input.repair) messages.splice(0, messages.length, ...input.messages);
-            else messages.push(...input.messages.slice(input.baseCount));
-            return threadId;
-          }),
-        remove: () =>
-          Effect.sync(() => {
-            threadRemoved = true;
-            messages.splice(0, messages.length);
-          }),
-        replace: (input) =>
-          Effect.sync(() => {
-            assert.equal(input.projectId, projectId);
-            threadRemoved = false;
-            messages.splice(0, messages.length, ...input.messages);
-            return input.threadId;
+            const id =
+              input.threadId ??
+              (messages.length
+                ? ThreadId.make(input.syncId + "-" + (input.handoffId ?? "sync-v1"))
+                : threadId);
+            const history = id === threadId ? messages : (branches.get(id) ?? []);
+            if (id !== threadId) branches.set(id, history);
+            assert.equal(input.baseCount, history.length);
+            if (input.repair) history.splice(0, history.length, ...input.messages);
+            else history.push(...input.messages.slice(input.baseCount));
+            return id;
           }),
       },
     });
@@ -183,6 +181,7 @@ const setup = Effect.gen(function* () {
       attachmentsDir,
       report,
       messages,
+      branches,
       values,
       projectId,
       threadId,
@@ -383,6 +382,66 @@ it.effect(
       assert.equal(a.messages.length, 34);
       assert.deepEqual(a.messages.at(-1), message(33));
     }).pipe(Effect.provide(layer)),
+);
+
+it.effect(
+  "keeps local-only conversations and their notes across fetches until the next upload",
+  () =>
+    Effect.gen(function* () {
+      const { a, b, fs, objects } = yield* setup;
+      yield* a.save;
+      yield* b.save;
+      yield* fs.writeFileString(a.report, "first");
+      const id = (yield* a.project("upload")).projectBindings![0]!.cloudId;
+      b.messages.push(message(0), message(1));
+      const scope = { projectId: b.projectId, threadId: b.threadId };
+      yield* manageMemory(b.sql, {
+        ...scope,
+        action: { type: "create", scope: "thread", text: "Local draft", pinned: true },
+      });
+      yield* b.project("download", id);
+      yield* fs.writeFileString(a.report, "second");
+      yield* a.project("upload");
+      const before = objects.size;
+      assert.equal((yield* Effect.flip(b.preview("upload"))).reason, "remoteChanges");
+      yield* b.run({ type: "projectList" });
+      const preview = (yield* b.preview("download")).projectPreview!;
+      assert.deepEqual(preview.overwrite?.filePaths, ["report.md"]);
+      assert.deepEqual(preview.overwrite?.threadChanges, []);
+      assert.equal(preview.overwrite?.memories, 0);
+      assert.equal(preview.threads, 0);
+      assert.equal((yield* b.project("download")).result, "downloaded");
+      assert.equal((yield* b.project("download")).result, "unchanged");
+      assert.equal(yield* fs.readFileString(b.report), "second");
+      assert.deepEqual(b.messages, [message(0), message(1)]);
+      assert.equal((yield* readNotes(b.sql, scope))[0]?.text, "Local draft");
+      assert.equal(objects.size, before);
+      assert.equal((yield* b.project("upload")).result, "uploaded");
+      yield* a.project("download");
+      assert.deepEqual(a.messages, b.messages);
+      assert.equal(
+        (yield* readNotes(a.sql, { projectId: a.projectId, threadId: a.threadId }))[0]?.text,
+        "Local draft",
+      );
+    }).pipe(Effect.provide(layer)),
+);
+
+it.effect("does not truncate a local continuation when the cloud still has the older prefix", () =>
+  Effect.gen(function* () {
+    const { a, b } = yield* setup;
+    yield* a.save;
+    yield* b.save;
+    a.messages.push(message(0));
+    const id = (yield* a.project("upload")).projectBindings![0]!.cloudId;
+    yield* b.project("download", id);
+    b.messages.push(message(1), message(2));
+    assert.isUndefined((yield* b.preview("download")).projectPreview?.overwrite);
+    assert.equal((yield* b.project("download")).result, "unchanged");
+    assert.deepEqual(b.messages, [message(0), message(1), message(2)]);
+    assert.equal((yield* b.project("upload")).result, "uploaded");
+    yield* a.project("download");
+    assert.deepEqual(a.messages, b.messages);
+  }).pipe(Effect.provide(layer)),
 );
 
 it.effect("fetching deletes local-only files and keeps a copy only for conflicting edits", () =>
@@ -643,58 +702,79 @@ it.effect("restores confirmed project and thread notes without changing local ca
   }).pipe(Effect.provide(layer)),
 );
 
-it.effect("catches up a busy thread and requires a fresh confirmation for divergent edits", () =>
-  Effect.gen(function* () {
-    const { a, b, objects } = yield* setup;
-    yield* a.save;
-    yield* b.save;
-    a.messages.push(message(0));
-    const id = (yield* a.project("upload")).projectBindings![0]!.cloudId;
-    yield* b.project("download", id);
-    b.activity.busy = true;
-    a.messages.push(message(1));
-    yield* a.project("upload");
-    assert.equal((yield* b.project("download")).projectPreview?.skipped, 1);
-    assert.equal(b.messages.length, 1);
-    b.activity.busy = false;
-    const afterSkip = objects.size;
-    assert.equal((yield* Effect.flip(b.preview("upload"))).reason, "remoteChanges");
-    b.messages.push(message(3));
-    assert.equal((yield* Effect.flip(b.project("upload"))).reason, "remoteChanges");
-    assert.deepEqual(b.messages, [message(0), message(3)]);
-    assert.equal(objects.size, afterSkip);
-    const preview = (yield* b.preview("download")).projectPreview!;
-    assert.equal(preview.overwrite?.threadChanges[0]?.action, "replace");
-    assert.equal(preview.overwrite?.threadChanges[0]?.messages, 1);
-    const target = {
-      ...b.projectTarget,
-      direction: "download" as const,
-      previewId: preview.previewId,
-    };
-    assert.equal((yield* Effect.flip(b.run({ type: "projectSync", target }))).reason, "overwrite");
-    b.messages.push(message(4));
-    assert.equal(
-      (yield* Effect.flip(
-        b.run({ type: "projectSync", target: { ...target, confirmOverwrite: true } }),
-      )).reason,
-      "conflict",
-    );
-    assert.deepEqual(b.messages, [message(0), message(3), message(4)]);
-    const received = yield* b.project("download");
-    assert.equal(received.result, "downloaded");
-    assert.isDefined(received.continueThreadId);
-    assert.deepEqual(a.messages, b.messages);
-    b.messages.push(message(2));
-    yield* b.project("upload");
-    a.messages.push(message(3));
-    const before = objects.size;
-    assert.equal((yield* Effect.flip(a.project("upload"))).reason, "remoteChanges");
-    const fetched = yield* a.project("download");
-    assert.equal(fetched.result, "downloaded");
-    assert.deepEqual(a.messages, b.messages);
-    assert.equal(objects.size, before);
-    assert.deepEqual(b.messages.at(-1), message(2));
-  }).pipe(Effect.provide(layer)),
+it.effect(
+  "keeps both histories when a skipped busy thread diverges and reuses the imported branch",
+  () =>
+    Effect.gen(function* () {
+      const { a, b, objects } = yield* setup;
+      yield* a.save;
+      yield* b.save;
+      a.messages.push(message(0));
+      const id = (yield* a.project("upload")).projectBindings![0]!.cloudId;
+      yield* b.project("download", id);
+      b.activity.busy = true;
+      a.messages.push(message(1));
+      yield* manageMemory(a.sql, {
+        projectId: a.projectId,
+        threadId: a.threadId,
+        action: { type: "create", scope: "thread", text: "Cloud branch", pinned: true },
+      });
+      yield* a.project("upload");
+      assert.equal((yield* b.project("download")).projectPreview?.skipped, 1);
+      assert.equal(b.messages.length, 1);
+      b.activity.busy = false;
+      const afterSkip = objects.size;
+      assert.equal((yield* Effect.flip(b.preview("upload"))).reason, "remoteChanges");
+      b.messages.push(message(3));
+      yield* manageMemory(b.sql, {
+        projectId: b.projectId,
+        threadId: b.threadId,
+        action: { type: "create", scope: "thread", text: "Local branch", pinned: true },
+      });
+      assert.equal((yield* Effect.flip(b.project("upload"))).reason, "remoteChanges");
+      assert.deepEqual(b.messages, [message(0), message(3)]);
+      assert.equal(objects.size, afterSkip);
+      const preview = (yield* b.preview("download")).projectPreview!;
+      assert.isUndefined(preview.overwrite);
+      const target = {
+        ...b.projectTarget,
+        direction: "download" as const,
+        previewId: preview.previewId,
+      };
+      b.messages.push(message(4));
+      assert.equal(
+        (yield* Effect.flip(
+          b.run({ type: "projectSync", target: { ...target, confirmOverwrite: true } }),
+        )).reason,
+        "conflict",
+      );
+      assert.deepEqual(b.messages, [message(0), message(3), message(4)]);
+      const received = yield* b.project("download");
+      assert.equal(received.result, "downloaded");
+      const cloudBranch = received.continueThreadId!;
+      assert.notEqual(cloudBranch, b.threadId);
+      assert.deepEqual(b.messages, [message(0), message(3), message(4)]);
+      assert.deepEqual(b.branches.get(cloudBranch), a.messages);
+      assert.equal((yield* b.project("download")).result, "unchanged");
+      assert.equal(b.branches.size, 1);
+      const branchNotes = (threadId: ThreadId) =>
+        readNotes(b.sql, { projectId: b.projectId, threadId }).pipe(
+          Effect.map((items) => items.map((item) => item.text)),
+        );
+      assert.deepEqual(yield* branchNotes(b.threadId), ["Local branch"]);
+      assert.deepEqual(yield* branchNotes(cloudBranch), ["Cloud branch"]);
+      b.branches.get(cloudBranch)!.push(message(2));
+      yield* b.project("upload");
+      const before = objects.size;
+      assert.equal((yield* Effect.flip(a.project("upload"))).reason, "remoteChanges");
+      const fetched = yield* a.project("download");
+      assert.equal(fetched.result, "downloaded");
+      assert.deepEqual(a.messages, b.branches.get(cloudBranch));
+      assert.deepEqual([...a.branches.values()], [b.messages]);
+      assert.equal(objects.size, before);
+      assert.equal((yield* a.project("download")).result, "unchanged");
+      assert.equal(a.branches.size, 1);
+    }).pipe(Effect.provide(layer)),
 );
 
 it.effect("reports live progress and records the last error after an uncertain publish", () =>
@@ -818,7 +898,8 @@ it.effect(
       assert.equal(objects.size, after);
       b.messages[2] = { ...message(2), text: "different question" };
       assert.equal((yield* b.project("download")).result, "downloaded");
-      assert.equal(b.messages[2]?.text, message(2).text);
+      assert.equal(b.messages[2]?.text, "different question");
+      assert.deepEqual([...b.branches.values()], [a.messages]);
       assert.equal((yield* b.project("upload")).result, "uploaded");
       const settled = objects.size;
       assert.equal((yield* b.project("download")).result, "unchanged");

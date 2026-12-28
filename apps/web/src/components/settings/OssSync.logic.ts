@@ -126,7 +126,7 @@ export function syncFailure(reason: unknown, gt: ReturnType<typeof useGT>) {
     case "overwrite":
       return gt`Run the fetch check again and review what will change on this device.`;
     case "remoteChanges":
-      return gt`The cloud has changes this computer hasn't fetched. Back up local work first. Fetching from Cloud projects will overwrite unuploaded changes, including conversations.`;
+      return gt`Fetch cloud changes first. Local conversations are kept. If histories diverge, the cloud version is saved as a separate conversation. Back up files first as they may be overwritten or deleted.`;
     case "size":
       return gt`The selection exceeds the sync limit. Choose less data.`;
     case "timeout":

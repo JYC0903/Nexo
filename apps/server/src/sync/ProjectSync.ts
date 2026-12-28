@@ -48,10 +48,7 @@ export type ProjectDeps = {
     }>,
     ProjectOperationError
   >;
-  threads: Pick<
-    Effect.Success<typeof makeSyncThreads>,
-    "list" | "read" | "apply" | "remove" | "replace"
-  >;
+  threads: Pick<Effect.Success<typeof makeSyncThreads>, "list" | "read" | "apply">;
   sql: SqlClient.SqlClient;
   store: (config: OssSyncConfig) => ArchiveStore;
   device: string;
@@ -80,7 +77,6 @@ type Scanned = {
   readonly incoming: Awaited<ReturnType<ReturnType<typeof projectTransfer>["notes"]>>;
   readonly prior: Awaited<ReturnType<ReturnType<typeof projectTransfer>["notes"]>>;
   readonly notes: NotePlan;
-  readonly noteInputs: Array<readonly [string, readonly unknown[]]>;
   readonly rows: Map<string, ProjectData["threads"][number]>;
   readonly localIds: ReadonlySet<ThreadId>;
   readonly binding: readonly SyncState["bindings"][number][];
@@ -129,7 +125,7 @@ const scanProject = Effect.fn("OssSync.scan")(function* (
   if (state.projects.some((p) => p.cloudId === id && p.projectId !== projectId))
     return yield* fail("conflict");
   const pullOnly = !bound && !!target.cloudId;
-  // Fetching a bound project is cloud-wins: local changes are replaced, not rejected.
+  // File mirroring on a bound fetch does not imply deleting local conversations.
   const overwrite = direction === "download" && !!bound;
   const head = yield* io(async () => {
     if (bound || target.cloudId) return archive.load(id);
@@ -211,7 +207,9 @@ const scanProject = Effect.fn("OssSync.scan")(function* (
   for (const threadId of localIds) {
     report?.({ projectId, phase: "scan", current: ++scanned, total: localIds.size, item: "" });
     const key = identity.get(threadId) ?? legacy.streamId("thread", projectId, threadId);
-    if (pullOnly && !rows.has(key)) continue;
+    // A cloud manifest is not a deletion log. Local-only threads and their
+    // memories must stay out of the entire fetch plan, including repeat fetches.
+    if (direction === "download" && !rows.has(key)) continue;
     const localThread = yield* deps.threads
       .read(threadId, direction)
       .pipe(Effect.asSome, Effect.catchTags({ SyncThreadError: () => Effect.succeedNone }));
@@ -236,7 +234,7 @@ const scanProject = Effect.fn("OssSync.scan")(function* (
   const baselines = new Map<string, ReadonlyMap<string, ProjectData["threads"][number]>>();
   if (base && bound) baselines.set(bound.revision, new Map(base.threads.map((t) => [t.id, t])));
   const threadPlans = new Map<string, NotePlan>();
-  const noteInputs: Scanned["noteInputs"] = [];
+  const noteInputs: Array<readonly [string, readonly MemoryItem[]]> = [];
   let threadMemories = 0;
   for (const key of keys) {
     if (skipped.has(key)) continue;
@@ -248,7 +246,9 @@ const scanProject = Effect.fn("OssSync.scan")(function* (
       : [];
     const incomingNotes = rows.get(key)?.notes ?? [];
     if (incomingNotes.some((n) => n.scope !== "thread")) return yield* fail("invalid");
-    const previous = conversations[key];
+    // Keep the local identity, but publish from scratch if a previously linked
+    // conversation is no longer present in this manifest.
+    const previous = rows.has(key) ? conversations[key] : undefined;
     if (!localNotes.length && !incomingNotes.length && !previous?.links) continue;
     const revision = previous?.memoryRevision ?? bound?.revision;
     if (revision && !baselines.has(revision)) {
@@ -333,7 +333,6 @@ const scanProject = Effect.fn("OssSync.scan")(function* (
     incoming,
     prior,
     notes,
-    noteInputs,
     rows,
     localIds,
     binding,
@@ -359,11 +358,33 @@ type Plan = {
 
 type Overwrite = NonNullable<NonNullable<OssSyncSnapshot["projectPreview"]>["overwrite"]>;
 
+// A fetch can extend a history, but it cannot shorten it or rewrite either
+// side of a fork. Keep the proven legacy repair path for omitted replies.
+function fetchHistory(
+  local: { messages: readonly SyncMessage[]; legacyIndices: readonly number[] },
+  cloud: readonly SyncMessage[],
+  row: ProjectData["threads"][number],
+  priorCount: number,
+) {
+  const messages = local.messages;
+  if (messages.length > cloud.length && cloud.every((m, i) => sameSyncMessage(m, messages[i])))
+    return { kind: "ahead" } as const;
+  if (messages.length <= cloud.length && messages.every((m, i) => sameMessageCore(m, cloud[i])))
+    return { kind: "extend" } as const;
+  if (row.repair) {
+    const history = planHistory(messages, cloud, priorCount, local.legacyIndices, row.repair);
+    if (history?.applyRepair && sameSyncMessages(history.messages, cloud))
+      return { kind: "repair", repair: history.applyRepair } as const;
+  }
+  return { kind: "fork" } as const;
+}
+
 const inspectOverwrite = Effect.fn("OssSync.inspectOverwrite")(function* (
   scan: Scanned,
   plan: Plan,
 ) {
   const messages = new Map<string, readonly SyncMessage[]>();
+  const histories = new Map<string, ReturnType<typeof fetchHistory>>();
   const threadChanges: Array<Overwrite["threadChanges"][number]> = [];
   const { deletedFiles } = plan.filePlan;
   if (!scan.overwrite) {
@@ -371,6 +392,7 @@ const inspectOverwrite = Effect.fn("OssSync.inspectOverwrite")(function* (
     // import rules for matching files, conversations, attachments and memories.
     return {
       messages,
+      histories,
       attachmentSignature: "",
       impact: {
         threads: 0,
@@ -387,8 +409,27 @@ const inspectOverwrite = Effect.fn("OssSync.inspectOverwrite")(function* (
   for (const [key, local] of scan.available) {
     if (scan.skipped.has(key)) continue;
     const row = scan.rows.get(key);
-    const cloud = row ? yield* io(() => scan.transfer.messages(row, local.messages)) : [];
+    if (!row) continue;
+    const cloud = yield* io(() => scan.transfer.messages(row, local.messages));
     messages.set(key, cloud);
+    const history = fetchHistory(local, cloud, row, scan.conversations[key]?.messages ?? 0);
+    histories.set(key, history);
+    if (history.kind === "ahead") {
+      // Do not apply the empty/older cloud memory set to the local continuation.
+      scan.threadPlans.delete(key);
+      continue;
+    }
+    if (history.kind === "fork") {
+      // Cloud notes belong to the new branch, never to the existing local thread.
+      scan.threadPlans.set(
+        key,
+        yield* Effect.try({
+          try: () => planCloudNotes([], row.notes ?? [], {}),
+          catch: () => fail("conflict"),
+        }),
+      );
+      continue;
+    }
     let prefix = 0;
     while (
       prefix < local.messages.length &&
@@ -396,27 +437,15 @@ const inspectOverwrite = Effect.fn("OssSync.inspectOverwrite")(function* (
       sameSyncMessage(local.messages[prefix]!, cloud[prefix])
     )
       prefix++;
-    const changed = local.messages.length - prefix;
-    const action = !row
-      ? "remove"
-      : changed
-        ? "replace"
-        : local.title !== row.title
-          ? "rename"
-          : null;
+    const changed = history.kind === "repair" ? 0 : local.messages.length - prefix;
+    const action = changed ? "replace" : local.title !== row.title ? "rename" : null;
     if (action) {
       threads++;
       if (threadChanges.length < 12)
         threadChanges.push({ title: local.title, action, messages: changed });
     }
     const notePlan = scan.threadPlans.get(key);
-    const resetsThread =
-      !row ||
-      local.messages.length > cloud.length ||
-      !local.messages.every((message, index) => sameMessageCore(message, cloud[index]!));
-    memories += resetsThread
-      ? (scan.noteInputs.find(([id]) => id === key)?.[1].length ?? 0)
-      : (notePlan?.changes.filter((change) => change.before).length ?? 0);
+    memories += notePlan?.changes.filter((change) => change.before).length ?? 0;
   }
   // Existing attachment bytes can change independently of the conversation metadata.
   if (scan.remote?.attachments?.length)
@@ -430,6 +459,7 @@ const inspectOverwrite = Effect.fn("OssSync.inspectOverwrite")(function* (
   const filePaths = [...plan.filePlan.overwritePaths, ...attachments.changed].slice(0, 12);
   return {
     messages,
+    histories,
     attachmentSignature: attachments.signature,
     impact:
       threads || files || memories
@@ -631,7 +661,7 @@ const applyProject = Effect.fn("OssSync.apply")(function* (
   scan: Scanned,
   plan: Plan,
   report?: (progress: OssProjectProgress) => void,
-  inspected?: ReadonlyMap<string, readonly SyncMessage[]>,
+  inspected?: Effect.Success<ReturnType<typeof inspectOverwrite>>,
 ) {
   const { direction } = plan;
   let downloaded =
@@ -650,17 +680,6 @@ const applyProject = Effect.fn("OssSync.apply")(function* (
   };
   const syncThread = (input: Parameters<typeof deps.threads.apply>[0]) =>
     deps.threads.apply(input).pipe(Effect.mapError(() => fail("conflict")));
-  const clearThreadNotes = Effect.fn("OssSync.clearThreadNotes")(function* (threadId: ThreadId) {
-    const notes = (yield* readNotes(deps.sql, { projectId: scan.projectId, threadId })).filter(
-      (note) => note.scope === "thread",
-    );
-    if (!notes.length) return;
-    const clear = yield* Effect.try({
-      try: () => planCloudNotes(notes, [], {}),
-      catch: () => fail("conflict"),
-    });
-    yield* applyNotes(deps.sql, { projectId: scan.projectId, threadId }, clear);
-  });
   for (const key of scan.keys) {
     if (scan.skipped.has(key)) continue;
     const entry = scan.available.get(key);
@@ -686,26 +705,23 @@ const applyProject = Effect.fn("OssSync.apply")(function* (
     )
       return yield* fail("busy");
     const there =
-      inspected?.get(key) ??
+      inspected?.messages.get(key) ??
       (other ? yield* io(() => scan.transfer.messages(other, messages)) : []);
     cloudMessages.push(...there);
     if (direction === "download" && scan.overwrite) {
-      if (!other) {
-        if (entry) {
-          yield* clearThreadNotes(entry.threadId);
-          yield* deps.threads.remove(entry.threadId).pipe(Effect.mapError(() => fail("conflict")));
-          downloaded = true;
-        }
-        delete scan.conversations[key];
-        scan.threadPlans.delete(key);
+      if (!other) return yield* fail("conflict");
+      const history = inspected?.histories.get(key);
+      if (entry && !history) return yield* fail("conflict");
+      if (entry && history?.kind === "ahead") {
+        scan.conversations[key] = {
+          ...scan.conversations[key],
+          threadId: entry.threadId,
+          messages: other.messages,
+        };
         continue;
       }
       let threadId = entry?.threadId;
-      const prefix =
-        !!entry &&
-        messages.length <= there.length &&
-        messages.every((message, index) => sameMessageCore(message, there[index]!));
-      if (entry && prefix) {
+      if (entry && history?.kind !== "fork") {
         if (here?.title !== other.title || !sameSyncMessages(messages, there)) {
           threadId = yield* syncThread({
             projectId: scan.projectId,
@@ -714,38 +730,34 @@ const applyProject = Effect.fn("OssSync.apply")(function* (
             messages: there,
             baseCount: messages.length,
             threadId: entry.threadId,
+            ...(history?.kind === "repair" ? { repair: history.repair } : {}),
           });
           downloaded = true;
           recordThread(threadId, there);
         }
-      } else if (entry) {
-        yield* clearThreadNotes(entry.threadId);
-        threadId = yield* deps.threads
-          .replace({
-            projectId: scan.projectId,
-            syncId: key,
-            title: other.title,
-            messages: there,
-            baseCount: 0,
-            threadId: entry.threadId,
-          })
-          .pipe(Effect.mapError(() => fail("conflict")));
-        const incomingNotes = other.notes ?? [];
-        const notePlan = yield* Effect.try({
-          try: () => planCloudNotes([], incomingNotes, {}),
-          catch: () => fail("conflict"),
-        });
-        scan.threadPlans.set(key, notePlan);
-        downloaded = true;
-        recordThread(threadId, there);
       } else {
+        // Derive a stable local branch key so retries before saveLink reuse the
+        // same cloud import. The original thread stays intact and can upload later.
+        const branch = entry
+          ? sha(encode(["local-branch", key, entry.threadId])).slice(0, 32)
+          : undefined;
+        if (
+          branch &&
+          (scan.rows.has(branch) || scan.conversations[branch] || scan.available.has(branch))
+        )
+          return yield* fail("conflict");
         threadId = yield* syncThread({
           projectId: scan.projectId,
           syncId: key,
           title: other.title,
           messages: there,
           baseCount: 0,
+          ...(branch && { handoffId: "sync-fork-" + branch }),
         });
+        if (entry && branch) {
+          if (threadId === entry.threadId) return yield* fail("conflict");
+          scan.conversations[branch] = { threadId: entry.threadId, messages: 0 };
+        }
         downloaded = true;
         recordThread(threadId, there);
       }
@@ -754,7 +766,7 @@ const applyProject = Effect.fn("OssSync.apply")(function* (
       scan.conversations[key] = { threadId, messages: other.messages };
       continue;
     }
-    const priorCount = scan.conversations[key]?.messages ?? 0;
+    const priorCount = other ? (scan.conversations[key]?.messages ?? 0) : 0;
     if ((entry && messages.length < priorCount) || there.length < priorCount)
       return yield* fail("conflict");
     const history = planHistory(
@@ -1041,7 +1053,7 @@ export const syncProject = Effect.fn("OssSync.project")(function* (
     const link = yield* saveLink(deps, scan, applied, scan.head.revision);
     return { projectPreview, result: "unchanged" as const, link };
   }
-  const applied = yield* applyProject(deps, scan, plan, report, inspected?.messages);
+  const applied = yield* applyProject(deps, scan, plan, report, inspected);
   const published = yield* publishProject(deps, scan, applied, report);
   const link = yield* saveLink(deps, scan, applied, published.revision);
   return {

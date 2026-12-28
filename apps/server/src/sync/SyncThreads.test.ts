@@ -587,11 +587,46 @@ it.effect(
         ),
       );
       assert.equal((yield* fetchRename).result, "unchanged");
+
+      // A later manifest diverges on the first conversation and omits the second.
+      const cloud = [input.messages[0], { ...input.messages[1], text: "Cloud branch" }];
+      yield* Effect.promise(async () =>
+        archive.publish(
+          {
+            ...head.data,
+            threads: [await transfer.writeThread("3".repeat(32), "Renamed first", cloud)],
+          },
+          renamed.revision,
+        ),
+      );
+      const forked = yield* fetchRename;
+      assert.isDefined(forked.continueThreadId);
+      assert.notInclude(ids, forked.continueThreadId);
+      // Retry as if the import succeeded but the updated link was not saved.
+      assert.equal((yield* fetchRename).continueThreadId, forked.continueThreadId);
+      assert.lengthOf(yield* threads.list(projectId), 3);
+      assert.deepEqual((yield* threads.read(forked.continueThreadId!)).messages, cloud);
+      for (const [i, id] of ids.entries())
+        assert.deepEqual((yield* threads.read(id)).messages, synced[i]!.messages);
+      const reconnected = { ...state, projects: [forked.link!] };
+      const check = yield* syncProject(deps, reconnected, upload, true);
+      yield* syncProject(
+        deps,
+        reconnected,
+        { ...upload, previewId: check.projectPreview.previewId },
+        false,
+      );
+      const published = (yield* Effect.promise(() => archive.load(cloudId))).data.threads;
+      assert.lengthOf(published, 3);
+      assert.includeMembers(
+        published.map((row) => row.id),
+        ["3".repeat(32), "4".repeat(32)],
+      );
     }).pipe(Effect.provide(Layer.merge(layer, NodeFileSystem.layer))),
 );
 
 it.effect(
-  "replaces a diverged local conversation with cloud history and removes local-only ones",
+  "imports a cloud fork under a stable handoff without deleting the original conversation",
   () =>
     Effect.gen(function* () {
       const sync = yield* setup;
@@ -604,11 +639,12 @@ it.effect(
           createdAt: "2026-10-01T09:03:00.000Z",
         },
       ];
-      const replaced = yield* sync.replace({ ...input, threadId, messages: cloud });
-      assert.equal(replaced, threadId);
-      assert.deepEqual((yield* sync.read(replaced)).messages, cloud);
-      assert.deepEqual(yield* sync.list(input.projectId), [replaced]);
-      yield* sync.remove(replaced);
-      assert.deepEqual(yield* sync.list(input.projectId), []);
+      const branch = { ...input, handoffId: "sync-fork-local", messages: cloud };
+      const imported = yield* sync.apply(branch);
+      assert.notEqual(imported, threadId);
+      assert.equal(yield* sync.apply(branch), imported);
+      assert.deepEqual((yield* sync.read(threadId)).messages, [...input.messages]);
+      assert.deepEqual((yield* sync.read(imported)).messages, cloud);
+      assert.sameMembers(yield* sync.list(input.projectId), [threadId, imported]);
     }).pipe(Effect.provide(layer)),
 );
