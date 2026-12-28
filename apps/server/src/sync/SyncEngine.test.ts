@@ -320,7 +320,35 @@ it.effect(
       assert.equal(list.cloudProjects?.[0]?.cloudId, id);
       assert.equal(list.cloudProjects?.[0]?.sourceDevice, "office-host");
       yield* fs.writeFileString(path.join(b.workspace.root, "local.txt"), "local only");
+      yield* fs.writeFileString(path.join(b.workspace.root, ".env"), "excluded");
+      const initial = (yield* b.preview("download", id)).projectPreview!;
+      assert.equal(initial.overwrite?.deletedFiles, 1);
+      assert.deepEqual(initial.overwrite?.filePaths, ["local.txt"]);
+      const target = {
+        ...b.projectTarget,
+        direction: "download" as const,
+        cloudId: id,
+        previewId: initial.previewId,
+      };
+      assert.equal(
+        (yield* Effect.flip(b.run({ type: "projectSync", target }))).reason,
+        "overwrite",
+      );
+      assert.isTrue(yield* fs.exists(path.join(b.workspace.root, "local.txt")));
+      yield* fs.writeFileString(path.join(b.workspace.root, "local.txt"), "edited since preview");
+      assert.equal(
+        (yield* Effect.flip(
+          b.run({ type: "projectSync", target: { ...target, confirmOverwrite: true } }),
+        )).reason,
+        "conflict",
+      );
+      assert.equal(
+        yield* fs.readFileString(path.join(b.workspace.root, "local.txt")),
+        "edited since preview",
+      );
       const fetched = yield* b.project("download", id);
+      assert.isFalse(yield* fs.exists(path.join(b.workspace.root, "local.txt")));
+      assert.equal(yield* fs.readFileString(path.join(b.workspace.root, ".env")), "excluded");
       assert.equal(fetched.result, "downloaded");
       assert.equal(fetched.projectBindings![0]!.sourceDevice, "office-host");
       assert.notInclude(JSON.stringify(fetched), a.workspace.root);
@@ -338,7 +366,7 @@ it.effect(
       b.messages.push(message(33));
       yield* fs.writeFileString(b.report, "updated");
       assert.equal((yield* b.project("upload")).result, "uploaded");
-      assert.equal(objects.size, 10);
+      assert.equal(objects.size, 9);
       assert.equal((yield* a.project("download")).result, "downloaded");
       assert.deepEqual(a.messages, b.messages);
       assert.equal(yield* fs.readFileString(a.report), "updated");
@@ -349,7 +377,7 @@ it.effect(
         a.workspace.root,
       ]);
       assert.equal((yield* a.project("download")).result, "unchanged");
-      assert.equal(objects.size, 10);
+      assert.equal(objects.size, 9);
       a.messages.pop();
       assert.equal((yield* a.project("download")).result, "downloaded");
       assert.equal(a.messages.length, 34);
@@ -357,7 +385,7 @@ it.effect(
     }).pipe(Effect.provide(layer)),
 );
 
-it.effect("fetching replaces local changes and local-only files with conflict copies", () =>
+it.effect("fetching deletes local-only files and keeps a copy only for conflicting edits", () =>
   Effect.gen(function* () {
     const { a, b, objects, fs } = yield* setup;
     const path = yield* Path.Path;
@@ -376,6 +404,8 @@ it.effect("fetching replaces local changes and local-only files with conflict co
     const before = objects.size;
     const preview = (yield* b.preview("download")).projectPreview!;
     assert.equal(preview.overwrite?.files, 2);
+    assert.equal(preview.overwrite?.deletedFiles, 1);
+    assert.deepEqual(preview.overwrite?.filePaths, ["local-only.txt", "report.md"]);
     assert.equal(
       (yield* Effect.flip(
         b.run({
@@ -392,11 +422,8 @@ it.effect("fetching replaces local changes and local-only files with conflict co
     assert.equal(yield* fs.readFileString(b.report), "local edit");
     const fetched = yield* b.project("download");
     assert.equal(fetched.result, "downloaded");
-    assert.equal(fetched.projectPreview?.conflicts, 2);
-    assert.deepEqual([...(fetched.projectPreview?.conflictFiles ?? [])].sort(), [
-      "local-only.txt",
-      "report.md",
-    ]);
+    assert.equal(fetched.projectPreview?.conflicts, 1);
+    assert.deepEqual(fetched.projectPreview?.conflictFiles, ["report.md"]);
     assert.equal(yield* fs.readFileString(b.report), "cloud v2");
     assert.isFalse(yield* fs.exists(path.join(b.workspace.root, "local-only.txt")));
     const copies = (yield* fs.readDirectory(b.workspace.root)).filter((name) =>
@@ -405,8 +432,10 @@ it.effect("fetching replaces local changes and local-only files with conflict co
     const contents = yield* Effect.forEach(copies, (name) =>
       fs.readFileString(path.join(b.workspace.root, name)),
     );
-    assert.include(contents, "local edit");
-    assert.include(contents, "local only");
+    assert.deepEqual(contents, ["local edit"]);
+    yield* fs.writeFileString(path.join(b.workspace.root, "extra.txt"), "new");
+    assert.equal((yield* b.project("download")).result, "downloaded");
+    assert.isFalse(yield* fs.exists(path.join(b.workspace.root, "extra.txt")));
     assert.equal((yield* b.project("download")).result, "unchanged");
     assert.equal(objects.size, before);
   }).pipe(Effect.provide(layer)),

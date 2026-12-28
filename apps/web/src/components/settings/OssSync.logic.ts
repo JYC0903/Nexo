@@ -61,6 +61,17 @@ export async function confirmProjectSync(
   const impact = preview.overwrite;
   if (!impact) return next;
   const lines = [gt`Fetch cloud data and replace local data in “${{ title }}”?`];
+  const deleted = impact.deletedFiles ?? 0;
+  const paths = impact.filePaths.map((path) => path.replace(/\s+/g, " ").slice(0, 180));
+  if (deleted) {
+    lines.push(
+      "",
+      gt`Local files missing from the cloud will be permanently deleted (${{ count: deleted }})`,
+    );
+    lines.push(...paths.slice(0, deleted));
+    const more = deleted - paths.length;
+    if (more > 0) lines.push(gt`And ${{ more }} more`);
+  }
   if (impact.threads) {
     lines.push("", gt`Affected conversations: ${{ count: impact.threads }}`);
     for (const entry of impact.threadChanges) {
@@ -77,11 +88,15 @@ export async function confirmProjectSync(
     const more = impact.threads - impact.threadChanges.length;
     if (more > 0) lines.push(gt`And ${{ more }} more`);
   }
-  if (impact.files) {
-    lines.push("", gt`Affected files, folders or attachments: ${{ count: impact.files }}`);
-    lines.push(...impact.filePaths.map((path) => path.replace(/\s+/g, " ").slice(0, 180)));
-    const more = impact.files - impact.filePaths.length;
-    if (more > 0) lines.push(gt`And ${{ more }} more`);
+  if (impact.files > deleted) {
+    lines.push(
+      "",
+      gt`Affected files, folders or attachments: ${{ count: impact.files - deleted }}`,
+    );
+    const affected = paths.slice(deleted);
+    lines.push(...affected);
+    const more = impact.files - deleted - affected.length;
+    if (affected.length && more > 0) lines.push(gt`And ${{ more }} more`);
   }
   if (impact.memories) lines.push("", gt`Affected memories: ${{ count: impact.memories }}`);
   lines.push("", gt`Cancel to keep local data. If needed, back up your work before fetching.`);

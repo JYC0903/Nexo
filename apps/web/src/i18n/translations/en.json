@@ -23513,6 +23513,11 @@
     " local messages affected)"
   ],
   "579e3d31cb7eddfe": ["And ", ["more"], " more"],
+  "c22e6877076a9ef0": [
+    "Local files missing from the cloud will be permanently deleted (",
+    ["count"],
+    ")"
+  ],
   "0a0ffb74778d4d9c": ["Affected files, folders or attachments: ", ["count"]],
   "ed7419211345736b": ["Affected memories: ", ["count"]],
   "1fd71e5b24ea93b0": "Cancel to keep local data. If needed, back up your work before fetching.",

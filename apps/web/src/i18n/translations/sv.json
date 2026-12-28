@@ -23658,6 +23658,7 @@
     ")"
   ],
   "579e3d31cb7eddfe": ["Och ", ["more"], " till"],
+  "c22e6877076a9ef0": ["Lokala filer som saknas i molnet raderas permanent (", ["count"], ")"],
   "0a0ffb74778d4d9c": ["Berörda filer, mappar eller bilagor: ", ["count"]],
   "ed7419211345736b": ["Berörda minnen: ", ["count"]],
   "1fd71e5b24ea93b0": "Avbryt för att behålla lokala data. Säkerhetskopiera vid behov innan du hämtar.",

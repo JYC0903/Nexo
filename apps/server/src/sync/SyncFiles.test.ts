@@ -288,6 +288,8 @@ describe("project file sync", () => {
     expect(await NodeFSP.readdir(f.path("copies"))).toHaveLength(2);
     expect((await NodeFSP.stat(f.path("copies/empty"))).size).toBe(0);
     await f.write("a.mov", "replaced");
+    await expect(scan.removeFile("a.mov")).rejects.toMatchObject({ reason: "busy" });
+    expect(await NodeFSP.readFile(f.path("a.mov"), "utf8")).toBe("replaced");
     await expect(Array.fromAsync(scan.read(scan.entries[0]!))).rejects.toMatchObject({
       reason: "busy",
     });

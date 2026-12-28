@@ -389,6 +389,23 @@ const inspectOverwrite = Effect.fn("OssSync.inspectOverwrite")(function* (
 ) {
   const messages = new Map<string, readonly SyncMessage[]>();
   const threadChanges: Array<Overwrite["threadChanges"][number]> = [];
+  const { deletedFiles } = plan.filePlan;
+  if (!scan.overwrite) {
+    // Initial linking only removes files absent from the cloud. Keep the existing
+    // import rules for matching files, conversations, attachments and memories.
+    return {
+      messages,
+      attachmentSignature: "",
+      impact: {
+        threads: 0,
+        threadChanges,
+        files: deletedFiles,
+        deletedFiles,
+        filePaths: plan.filePlan.overwritePaths,
+        memories: 0,
+      },
+    };
+  }
   let threads = 0;
   let memories = scan.notes.changes.filter((change) => change.before).length;
   for (const [key, local] of scan.available) {
@@ -440,7 +457,14 @@ const inspectOverwrite = Effect.fn("OssSync.inspectOverwrite")(function* (
     attachmentSignature: attachments.signature,
     impact:
       threads || files || memories
-        ? { threads, threadChanges, files, filePaths, memories }
+        ? {
+            threads,
+            threadChanges,
+            files,
+            filePaths,
+            memories,
+            ...(deletedFiles && { deletedFiles }),
+          }
         : undefined,
   };
 });
@@ -827,6 +851,11 @@ const applyProject = Effect.fn("OssSync.apply")(function* (
       );
       if (written > 0) downloaded = true;
     }
+    if (plan.filePlan.removed) {
+      const current = yield* io(() => scan.archive.load(scan.id));
+      if (current.revision !== scan.head?.revision) return yield* fail("conflict");
+      yield* io(() => plan.filePlan.removeExtras());
+    }
   }
   return {
     downloaded,
@@ -971,7 +1000,7 @@ export const syncProject = Effect.fn("OssSync.project")(function* (
   const scan = yield* scanProject(deps, state, target, preview, report);
   if (preview && target.confirmLargeProject && target.previewId !== scan.previewId)
     return yield* fail("conflict");
-  if (!preview && !scan.overwrite && target.previewId !== scan.previewId)
+  if (!preview && scan.direction === "upload" && target.previewId !== scan.previewId)
     return yield* fail("conflict");
   // Keep the fetch safety gate separate. For uploads, show the size of the
   // incremental payload before authorizing any writes, including the manifest.
@@ -997,7 +1026,8 @@ export const syncProject = Effect.fn("OssSync.project")(function* (
     return { projectPreview, result: "ok" as const };
   }
   const plan = yield* planProject(deps, scan, report);
-  const inspected = scan.overwrite ? yield* inspectOverwrite(scan, plan) : undefined;
+  const inspected =
+    scan.overwrite || plan.filePlan.deletedFiles ? yield* inspectOverwrite(scan, plan) : undefined;
   const previewId = inspected
     ? scan.archive.hash(
         encode([scan.previewId, plan.filePlan.signature, inspected.attachmentSignature]),

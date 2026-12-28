@@ -636,24 +636,19 @@ export async function projectFiles(
         );
       });
     }
-    async function retire(path: string) {
+    const canDelete = direction === "download" && !gitOnly && !checkIndex;
+    async function removeFile(path: string) {
       return localIO(async () => {
-        const dest = await destination(path);
+        const source = sources.get(path);
+        if (!canDelete || !source || !accepts(path)) throw fail("invalid");
+        const dest = await target(base, path, false);
+        if (!dest) return;
+        await verifyIndex();
         const info = await stat(dest);
         if (!info) return;
         if (!info.isFile() || info.nlink !== 1) throw fail("invalid");
-        const digest = await fileDigest(dest, info);
-        const ext = NodePath.extname(path);
-        const copy =
-          path.slice(0, path.length - ext.length) + ".nexo-conflict-" + digest.slice(0, 12) + ext;
-        if (blocked.has(fold(copy))) throw fail("conflict");
-        const sibling = await target(base, copy, true);
-        if (!sibling) throw fail("invalid");
-        const existing = await stat(sibling);
-        await verifyIndex();
-        if (!existing) await NodeFSP.rename(dest, sibling);
-        else if ((await fileDigest(sibling, existing)) === digest) await NodeFSP.unlink(dest);
-        else throw fail("conflict");
+        if (!same(source.info, info)) throw fail("busy");
+        await NodeFSP.unlink(dest);
       });
     }
     async function removeEmptyDirectory(path: string) {
@@ -675,7 +670,8 @@ export async function projectFiles(
       accepts,
       read: readEntry,
       restore,
-      retire,
+      canDelete,
+      removeFile,
       removeEmptyDirectory,
       mkdir,
     };

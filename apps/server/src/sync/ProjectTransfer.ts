@@ -375,6 +375,8 @@ export function projectTransfer(
         downloads: 0,
         uploads: 0,
         removed: 0,
+        deletedFiles: 0,
+        removeExtras: async () => {},
         signature: archive.hash(encode([[], [], []])),
       };
     const prior = new Map(base?.files.map((f) => [f.path, f.sha]));
@@ -464,18 +466,14 @@ export function projectTransfer(
       }
     }
     const extras =
-      direction === "download" && overwrite
+      direction === "download" && remote && local.canDelete
         ? [...entries.values()].filter(
             (entry) => local.accepts(entry.path) && !cloud.has(entry.path),
           )
         : [];
-    for (const entry of extras) {
-      conflicts++;
-      if (conflictPaths.length < 32) conflictPaths.push(entry.path);
-    }
     const remoteDirectories = new Set(remote?.emptyDirectories ?? []);
     const extraDirectories =
-      direction === "download" && overwrite
+      direction === "download" && overwrite && local.canDelete
         ? local.emptyDirectories.filter(
             (directory) => local.accepts(directory) && !remoteDirectories.has(directory),
           )
@@ -541,18 +539,15 @@ export function projectTransfer(
         if (result === "conflict" && !overwrite && (previous || !entries.has(file.path)))
           throw new OssSyncError({ reason: "conflict" });
       }
-      for (const entry of extras) await local.retire(entry.path);
-      for (const directory of extraDirectories) await local.removeEmptyDirectory(directory);
-      const files = direction === "download" ? [...cloud.values()] : [...cloud.values()];
-      return { files, emptyDirectories: [...directories].sort() };
+      return { files: [...cloud.values()], emptyDirectories: [...directories].sort() };
     }
-    const affectedPaths = overwrite
-      ? [
-          ...downloads.filter(({ file }) => entries.has(file.path)).map(({ file }) => file.path),
-          ...extras.map(({ path }) => path),
-          ...extraDirectories,
-        ]
-      : [];
+    const affectedPaths = [
+      ...extras.map(({ path }) => path),
+      ...downloads
+        .filter(({ file, overwrite }) => overwrite && entries.has(file.path))
+        .map(({ file }) => file.path),
+      ...extraDirectories,
+    ];
     return {
       count,
       bytes,
@@ -566,11 +561,16 @@ export function projectTransfer(
         return estimating ? changedFiles : uploads.length;
       },
       removed: extras.length + extraDirectories.length,
+      deletedFiles: extras.length,
+      async removeExtras() {
+        for (const entry of extras) await local.removeFile(entry.path);
+        for (const directory of extraDirectories) await local.removeEmptyDirectory(directory);
+      },
       signature: archive.hash(
         encode([
           [...checksums],
           downloads.map(({ file }) => file.path),
-          extras.map((entry) => entry.path),
+          { deleteFiles: extras.map((entry) => entry.path) },
           extraDirectories,
           [...directories].filter(local.accepts),
         ]),

@@ -23892,6 +23892,11 @@
     ")"
   ],
   "579e3d31cb7eddfe": ["Und ", ["more"], " weitere"],
+  "c22e6877076a9ef0": [
+    "Lokale Dateien, die in der Cloud fehlen, werden endgültig gelöscht (",
+    ["count"],
+    ")"
+  ],
   "0a0ffb74778d4d9c": ["Betroffene Dateien, Ordner oder Anhänge: ", ["count"]],
   "ed7419211345736b": ["Betroffene Erinnerungen: ", ["count"]],
   "1fd71e5b24ea93b0": "Abbrechen behält lokale Daten bei. Sichere deine Arbeit bei Bedarf vor dem Abruf.",

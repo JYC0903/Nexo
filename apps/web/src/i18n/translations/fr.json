@@ -23937,6 +23937,11 @@
     ")"
   ],
   "579e3d31cb7eddfe": ["Et ", ["more"], " de plus"],
+  "c22e6877076a9ef0": [
+    "Les fichiers locaux absents du cloud seront définitivement supprimés (",
+    ["count"],
+    ")"
+  ],
   "0a0ffb74778d4d9c": ["Fichiers, dossiers ou pièces jointes concernés : ", ["count"]],
   "ed7419211345736b": ["Souvenirs concernés : ", ["count"]],
   "1fd71e5b24ea93b0": "Annulez pour conserver les données locales. Si besoin, sauvegardez votre travail avant de télécharger.",

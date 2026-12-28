@@ -147,8 +147,9 @@ it("shares one read-only cloud check, allows cancelling an overwrite and links t
         { action: "remove" as const, title: "Local only", messages: 2 },
         { action: "replace" as const, title: "Draft", messages: 3 },
       ],
-      files: 1,
-      filePaths: ["documents/report.md"],
+      files: 2,
+      deletedFiles: 1,
+      filePaths: ["notes/local.txt", "documents/report.md"],
       memories: 1,
     },
   };
@@ -176,6 +177,8 @@ it("shares one read-only cloud check, allows cancelling an overwrite and links t
   await expect.element(dialog).toBeVisible();
   expect(dialog.element().textContent).toContain("Local only");
   expect(dialog.element().textContent).toContain("Draft");
+  expect(dialog.element().textContent).toContain("permanently deleted (1)");
+  expect(dialog.element().textContent).toContain("notes/local.txt");
   expect(dialog.element().textContent).toContain("documents/report.md");
   await page.getByRole("button", { name: "Cancel" }).click();
   await expect.element(dialog).not.toBeInTheDocument();

@@ -23829,6 +23829,11 @@
     ")"
   ],
   "579e3d31cb7eddfe": ["Y ", ["more"], " más"],
+  "c22e6877076a9ef0": [
+    "Se eliminarán definitivamente los archivos locales que no estén en la nube (",
+    ["count"],
+    ")"
+  ],
   "0a0ffb74778d4d9c": ["Archivos, carpetas o adjuntos afectados: ", ["count"]],
   "ed7419211345736b": ["Recuerdos afectados: ", ["count"]],
   "1fd71e5b24ea93b0": "Cancela para conservar los datos locales. Si lo necesitas, haz una copia antes de descargar.",

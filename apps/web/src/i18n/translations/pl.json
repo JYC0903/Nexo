@@ -25510,6 +25510,11 @@
     ")"
   ],
   "579e3d31cb7eddfe": ["Oraz jeszcze ", ["more"]],
+  "c22e6877076a9ef0": [
+    "Pliki lokalne, których nie ma w chmurze, zostaną trwale usunięte (",
+    ["count"],
+    ")"
+  ],
   "0a0ffb74778d4d9c": ["Pliki, foldery lub załączniki objęte zmianami: ", ["count"]],
   "ed7419211345736b": ["Wspomnienia objęte zmianami: ", ["count"]],
   "1fd71e5b24ea93b0": "Anuluj, aby zachować dane lokalne. W razie potrzeby zrób kopię przed pobraniem.",

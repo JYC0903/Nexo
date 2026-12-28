@@ -23830,6 +23830,11 @@
     ")"
   ],
   "579e3d31cb7eddfe": ["E mais ", ["more"]],
+  "c22e6877076a9ef0": [
+    "Os arquivos locais ausentes na nuvem serão excluídos permanentemente (",
+    ["count"],
+    ")"
+  ],
   "0a0ffb74778d4d9c": ["Arquivos, pastas ou anexos afetados: ", ["count"]],
   "ed7419211345736b": ["Memórias afetadas: ", ["count"]],
   "1fd71e5b24ea93b0": "Cancele para manter os dados locais. Se necessário, faça um backup antes de baixar.",

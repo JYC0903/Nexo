@@ -149,6 +149,8 @@ export const OssSyncSnapshot = Schema.Struct({
             }),
           ).check(Schema.isMaxLength(12)),
           files: NonNegativeInt,
+          // Deletions are included in files and appear first in the bounded path preview.
+          deletedFiles: Schema.optionalKey(NonNegativeInt),
           filePaths: Schema.Array(Schema.String).check(Schema.isMaxLength(12)),
           memories: NonNegativeInt,
         }),
