@@ -573,7 +573,7 @@ it.effect("drains bounded uploads before failure and resumes only missing chunks
 );
 
 it.effect(
-  "allows credential-like content on upload but still checks downloads and recovery keys",
+  "round-trips credential-like files on first and repeat fetch while verifying recovery keys",
   () =>
     Effect.gen(function* () {
       const { a, b, fs, faults, objects } = yield* setup;
@@ -586,16 +586,61 @@ it.effect(
       const size = objects.size;
       assert.equal((yield* a.project("upload")).result, "unchanged");
       assert.equal(objects.size, size);
-      yield* b.save;
-      assert.equal(
-        (yield* Effect.flip(b.project("download", first.projectBindings![0]!.cloudId))).reason,
-        "sensitive",
-      );
-      assert.isFalse(yield* fs.exists(b.report));
       yield* b.run({ type: "save", config: { ...config, recoveryKey: "b".repeat(64) } });
       assert.equal((yield* Effect.flip(b.project("upload"))).reason, "key");
       assert.equal(objects.size, size);
+      yield* b.save;
+      const id = first.projectBindings![0]!.cloudId;
+      assert.equal((yield* b.project("download", id)).result, "downloaded");
+      assert.equal(yield* fs.readFileString(b.report), "token: " + config.recoveryKey);
+      assert.equal((yield* b.project("download")).result, "unchanged");
+      const path = yield* Path.Path;
+      const filename = config.accessKeyId + ".txt";
+      yield* fs.writeFileString(path.join(a.workspace.root, filename), config.accessKeySecret);
+      yield* fs.writeFileString(a.report, "cloud version");
+      yield* a.project("upload");
+      yield* fs.writeFileString(b.report, "token: local example");
+      assert.equal((yield* b.preview("download")).projectPreview?.overwrite?.files, 1);
+      assert.equal((yield* b.project("download")).result, "downloaded");
+      assert.equal(yield* fs.readFileString(b.report), "cloud version");
+      assert.equal(
+        yield* fs.readFileString(path.join(b.workspace.root, filename)),
+        config.accessKeySecret,
+      );
+      assert.equal((yield* b.project("download")).result, "unchanged");
     }).pipe(Effect.provide(layer)),
+);
+
+it.effect("restores confirmed project and thread notes without changing local capture rules", () =>
+  Effect.gen(function* () {
+    const { a, b } = yield* setup;
+    yield* a.save;
+    yield* b.save;
+    a.messages.push(message(0));
+    const text = "token: synthetic example";
+    for (const scope of ["project", "thread"] as const) {
+      yield* manageMemory(a.sql, {
+        projectId: a.projectId,
+        threadId: a.threadId,
+        action: { type: "create", scope, text: "Prior note", pinned: false },
+      });
+    }
+    // Simulate previously confirmed notes imported from an older database.
+    yield* a.sql`UPDATE nexo_memories SET text = ${text} WHERE project_id = ${a.projectId}`;
+    const id = (yield* a.project("upload")).projectBindings![0]!.cloudId;
+    yield* b.project("download", id);
+    const notes = yield* readNotes(b.sql, { projectId: b.projectId, threadId: b.threadId });
+    assert.deepEqual(notes.map((note) => note.scope).sort(), ["project", "thread"]);
+    assert.isTrue(notes.every((note) => note.text === text));
+    assert.equal((yield* b.project("download")).result, "unchanged");
+    const rejected = yield* Effect.flip(
+      manageMemory(b.sql, {
+        projectId: b.projectId,
+        action: { type: "create", scope: "project", text: "token: new example", pinned: false },
+      }),
+    );
+    assert.equal(rejected.reason, "sensitive");
+  }).pipe(Effect.provide(layer)),
 );
 
 it.effect("catches up a busy thread and requires a fresh confirmation for divergent edits", () =>

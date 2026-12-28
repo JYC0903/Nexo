@@ -481,7 +481,7 @@ it.effect(
       const cloudId = "2".repeat(32);
       const title = "Office";
       const archive = projectArchive(store, config.recoveryKey);
-      const transfer = projectTransfer(archive, cloudId, title, []);
+      const transfer = projectTransfer(archive, cloudId, title);
       yield* Effect.promise(async () =>
         archive.publish({
           id: cloudId,

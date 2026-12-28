@@ -295,23 +295,18 @@ describe("project file sync", () => {
     });
   });
 
-  it("scans project text content for secrets on read and restore", async () => {
+  it("preserves project text on both local comparison and streamed restore", async () => {
     await using f = await fixture();
-    await f.write("notes.md", "token: synthetic value");
-    await f.write("safe.md", "ordinary notes");
+    const text = "token: synthetic value\n" + "x".repeat(70);
+    await f.write("notes.md", text);
     const scan = await projectFiles(f.root, "full", []);
-    const notes = scan.entries.find((entry) => entry.path === "notes.md")!;
-    const safe = scan.entries.find((entry) => entry.path === "safe.md")!;
-    await expect(Array.fromAsync(scan.read(notes))).rejects.toMatchObject({
-      reason: "sensitive",
-    });
-    expect((await Array.fromAsync(scan.read(safe))).length).toBe(1);
-    await expect(scan.restore("copy.md", chunks("token: synthetic value"))).rejects.toMatchObject({
-      reason: "sensitive",
-    });
+    const notes = scan.entries[0]!;
+    expect(Buffer.concat(await Array.fromAsync(scan.read(notes))).toString()).toBe(text);
+    await scan.restore("copy.md", chunks(text.slice(0, 4), text.slice(4)));
+    expect(await NodeFSP.readFile(f.path("copy.md"), "utf8")).toBe(text);
   });
 
-  it("allows license rules and media credits without exempting credentials or entire URLs", async () => {
+  it("keeps the legacy selected-material checks for media credits and credentials", async () => {
     await using f = await fixture();
     const photo = "https://unsplash.com/photos/a-small-boat-on-a-lake-at-sunset-Ab3D_56789X";
     const credits = [
@@ -339,7 +334,9 @@ describe("project file sync", () => {
       "=".repeat(60) + "suffix",
       "-".repeat(60) + "\nBearer example",
     ]) {
-      await expect(scan.restore("unsafe.md", chunks(...unsafe))).rejects.toMatchObject({
+      await expect(
+        restoreFile(f.root, ["unsafe.md"], doc("unsafe.md", unsafe)),
+      ).rejects.toMatchObject({
         reason: "sensitive",
       });
     }
@@ -366,7 +363,7 @@ describe("project file sync", () => {
       name + "\nBearer synthetic",
     ]) {
       await expect(
-        scan.restore("unsafe.md", chunks(unsafe.slice(0, 60), unsafe.slice(60))),
+        restoreFile(f.root, ["unsafe.md"], doc("unsafe.md", unsafe)),
       ).rejects.toMatchObject({
         reason: "sensitive",
       });

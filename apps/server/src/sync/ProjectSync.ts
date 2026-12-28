@@ -30,7 +30,6 @@ import { applyNotes, planCloudNotes, planNotes, readNotes } from "./SyncNotes.ts
 import type { MemoryItem } from "@t3tools/contracts";
 import type { makeSyncThreads } from "./SyncThreads.ts";
 import { fail, io } from "./SyncIO.ts";
-import { isSensitiveMemory } from "../memory/memoryText.ts";
 import type { ProjectLink, SyncState } from "./SyncStore.ts";
 
 type Link = ProjectLink;
@@ -160,23 +159,10 @@ const scanProject = Effect.fn("OssSync.scan")(function* (
   const git = yield* io(() => gitState(root));
   // An upload publishes the local Git state, so a mismatch only matters when fetching.
   const gitMismatch = direction === "download" ? Boolean(remote?.git && remote.git !== git) : false;
-  const credentials =
-    direction === "download"
-      ? [config.accessKeyId, config.accessKeySecret, config.recoveryKey]
-      : [];
-  const sensitive = (value: string) => credentials.some((key) => value.includes(key));
-  if (
-    direction === "download" &&
-    (sensitive(title) ||
-      files.entries.some((f) => sensitive(f.path)) ||
-      files.emptyDirectories.some(sensitive))
-  )
-    return yield* fail("sensitive");
   const transfer = projectTransfer(
     archive,
     id,
     title,
-    credentials,
     report,
     projectId,
     deps.attachmentsDir ?? "",
@@ -198,11 +184,6 @@ const scanProject = Effect.fn("OssSync.scan")(function* (
         : planNotes(items, prior, incoming, bound?.links ?? {}),
     catch: () => fail("conflict"),
   });
-  if (
-    direction === "download" &&
-    notes.notes.some((note) => isSensitiveMemory(note.text) || sensitive(note.text))
-  )
-    return yield* fail("sensitive");
   const rows = new Map<string, ProjectData["threads"][number]>(
     remote?.threads.map((t) => [t.id, t]),
   );
@@ -282,11 +263,6 @@ const scanProject = Effect.fn("OssSync.scan")(function* (
           : planNotes(localNotes, original, incomingNotes, previous?.links ?? {}),
       catch: () => fail("conflict"),
     });
-    if (
-      direction === "download" &&
-      plan.notes.some((n) => sensitive(n.text) || isSensitiveMemory(n.text))
-    )
-      return yield* fail("sensitive");
     threadMemories += (pullOnly ? incomingNotes : plan.notes).filter(
       (n) => n.status === "active",
     ).length;

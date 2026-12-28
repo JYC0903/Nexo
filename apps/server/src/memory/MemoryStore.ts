@@ -35,9 +35,9 @@ const decodeRows = Schema.decodeUnknownEffect(
 const normalize = (text: string) =>
   text.normalize("NFKC").trim().replace(/\s+/gu, " ").toLowerCase();
 
-function textProblem(text: string) {
+function textProblem(text: string, source: "local" | "projectSync" = "local") {
   if (!text || text.length > 1200) return "invalid";
-  if (isSensitiveMemory(text)) return "sensitive";
+  if (source === "local" && isSensitiveMemory(text)) return "sensitive";
   return undefined;
 }
 
@@ -137,6 +137,7 @@ const refreshConflicts = Effect.fn("MemoryStore.refreshConflicts")(function* (
 const manage = Effect.fn("MemoryStore.manage")(function* (
   sql: SqlClient.SqlClient,
   input: MemoryInput,
+  source: "local" | "projectSync",
 ) {
   const { projectId, threadId, action } = input;
   if (action.type === "settings") {
@@ -165,7 +166,9 @@ const manage = Effect.fn("MemoryStore.manage")(function* (
     yield* expire(sql, action.id, now);
   } else if ("text" in action) {
     const text = action.text.trim();
-    const reason = textProblem(text);
+    // Only previously confirmed project/thread notes can be restored by sync.
+    const imported = source === "projectSync" && scope !== "global" && action.type !== "approve";
+    const reason = textProblem(text, imported ? "projectSync" : "local");
     if (reason) return yield* new MemoryError({ reason });
     if (scope === "thread" && !threadId) return yield* new MemoryError({ reason: "invalid" });
     const normalized = normalize(text);
@@ -223,8 +226,9 @@ const manage = Effect.fn("MemoryStore.manage")(function* (
 export const manageMemory = Effect.fn("MemoryStore.manageMemory")(function (
   sql: SqlClient.SqlClient,
   input: MemoryInput,
+  source: "local" | "projectSync" = "local",
 ) {
-  const tx = sql.withTransaction(manage(sql, input));
+  const tx = sql.withTransaction(manage(sql, input, source));
   return (
     input.action.type === "list" || input.action.type === "preview"
       ? NodeSqliteClient.readOnly(tx)

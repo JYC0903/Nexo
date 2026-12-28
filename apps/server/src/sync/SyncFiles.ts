@@ -45,7 +45,7 @@ function checkContent(file: FileData, secrets: readonly string[] = []) {
   if (secrets.some((s) => s && (data.includes(s) || file.path.includes(s))))
     throw fail("sensitive");
   if (!textFile.test(file.path)) return;
-  const scan = projectTextScanner();
+  const scan = selectedMaterialTextScanner();
   for (let i = 0; i < data.length; i += 65536) {
     scan(data.subarray(i, i + 65536));
   }
@@ -362,7 +362,6 @@ function projectOverLimit(files: number, bytes: number, entries: number) {
   };
 }
 
-const projectTextFile = /\.(?:md|markdown|txt|csv|tsv)$/i;
 const systemMetadata = /^(?:\.DS_Store|Thumbs\.db)$/i;
 const projectExcluded =
   /^(?:\.git|\.ssh|\.aws|\.gnupg|\.kube|\.docker|\.env(?:\..*)?|\.netrc|\.npmrc|\.pypirc|\.git-credentials|id_(?:rsa|dsa|ecdsa|ed25519)(?:\..*)?|\.nexo-[a-f0-9]{32})$|\.(?:pem|p12|pfx|key|jks|keystore)$|\.nexo-conflict-/i;
@@ -422,7 +421,7 @@ const separatorLine = /^[ \t]{0,8}(?:\/?\* )?(?:-{40,256}|={40,256})[ \t]{0,8}\r
 const unfinishedReference =
   /(?:rollout-[\w.-]{0,112}|https:\/\/[\w./-]{0,480}|(?:^|\n)[ \t]{0,8}(?:\/?\* )?(?:-{1,256}|={1,256})[ \t]{0,8}\r?)$/i;
 
-function projectTextScanner() {
+function selectedMaterialTextScanner() {
   const decoder = new NodeStringDecoder.StringDecoder("utf8");
   let tail = "";
   return (chunk?: Uint8Array) => {
@@ -437,27 +436,7 @@ function projectTextScanner() {
       .replace(separatorLine, "rule");
     if (containsSensitiveText(checked, tokens)) throw fail("sensitive");
     tail = tokens.slice(-512) + partial;
-    return partial.length;
   };
-}
-
-async function* scannedProjectText<T extends Uint8Array>(path: string, chunks: AsyncIterable<T>) {
-  if (!projectTextFile.test(path)) return yield* chunks;
-  const scan = projectTextScanner();
-  const pending: T[] = [];
-  let buffered = 0;
-  for await (const chunk of chunks) {
-    const deferred = scan(chunk);
-    pending.push(chunk);
-    buffered += chunk.byteLength;
-    while (pending.length && buffered - pending[0]!.byteLength >= deferred) {
-      const ready = pending.shift()!;
-      buffered -= ready.byteLength;
-      yield ready;
-    }
-  }
-  scan();
-  yield* pending;
 }
 
 type ProjectFile = { path: string; size: number };
@@ -579,8 +558,7 @@ export async function projectFiles(
       if (!source || entry.size !== source.info.size) throw fail("invalid");
       try {
         await verifyIndex();
-        const chunks = readChunks(source.file, source.info, projectChunkSize);
-        yield* direction === "upload" ? chunks : scannedProjectText(entry.path, chunks);
+        yield* readChunks(source.file, source.info, projectChunkSize);
         await verifyIndex();
       } catch (error) {
         if (isSyncError(error)) throw error;
@@ -595,45 +573,40 @@ export async function projectFiles(
     ): Promise<"written" | "conflict" | "unchanged"> {
       return localIO(async () => {
         const dest = await destination(path);
-        return stage(
-          NodePath.dirname(dest),
-          scannedProjectText(path, chunks),
-          async (tmp, digest) => {
-            const info = await stat(dest);
-            if (info) {
-              const present = await fileDigest(dest, info);
-              if (present === digest) return "unchanged";
-              if (present !== previous) {
-                const ext = NodePath.extname(path);
-                const copy =
-                  path.slice(0, path.length - ext.length) +
-                  ".nexo-conflict-" +
-                  (overwrite ? present : digest).slice(0, 12) +
-                  ext;
-                if (blocked.has(fold(copy))) throw fail("conflict");
-                const sibling = await target(base, copy, true);
-                if (!sibling) throw fail("invalid");
-                const existing = await stat(sibling);
-                await verifyIndex();
-                if (overwrite) {
-                  // Keep the local version as the conflict copy, then replace it with cloud content.
-                  if (!existing) await NodeFSP.rename(dest, sibling);
-                  else if ((await fileDigest(sibling, existing)) !== present)
-                    throw fail("conflict");
-                  else await NodeFSP.unlink(dest);
-                  await NodeFSP.rename(tmp, dest);
-                  return "conflict";
-                }
-                if (!existing) await commitStaged(tmp, sibling);
-                else if ((await fileDigest(sibling, existing)) !== digest) throw fail("conflict");
+        return stage(NodePath.dirname(dest), chunks, async (tmp, digest) => {
+          const info = await stat(dest);
+          if (info) {
+            const present = await fileDigest(dest, info);
+            if (present === digest) return "unchanged";
+            if (present !== previous) {
+              const ext = NodePath.extname(path);
+              const copy =
+                path.slice(0, path.length - ext.length) +
+                ".nexo-conflict-" +
+                (overwrite ? present : digest).slice(0, 12) +
+                ext;
+              if (blocked.has(fold(copy))) throw fail("conflict");
+              const sibling = await target(base, copy, true);
+              if (!sibling) throw fail("invalid");
+              const existing = await stat(sibling);
+              await verifyIndex();
+              if (overwrite) {
+                // Keep the local version as the conflict copy, then replace it with cloud content.
+                if (!existing) await NodeFSP.rename(dest, sibling);
+                else if ((await fileDigest(sibling, existing)) !== present) throw fail("conflict");
+                else await NodeFSP.unlink(dest);
+                await NodeFSP.rename(tmp, dest);
                 return "conflict";
               }
+              if (!existing) await commitStaged(tmp, sibling);
+              else if ((await fileDigest(sibling, existing)) !== digest) throw fail("conflict");
+              return "conflict";
             }
-            await verifyIndex();
-            await commitStaged(tmp, dest, info);
-            return "written";
-          },
-        );
+          }
+          await verifyIndex();
+          await commitStaged(tmp, dest, info);
+          return "written";
+        });
       });
     }
     const canDelete = direction === "download" && !gitOnly && !checkIndex;

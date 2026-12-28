@@ -187,7 +187,7 @@ export const applyNotes = Effect.fn("Sync.applyNotes")(function* (
   // can now see the previously restored thread and its already-applied memories.
   let items = yield* readNotes(sql, scope);
   const mutate = (action: MemoryAction) =>
-    manageMemory(sql, { ...scope, action }).pipe(
+    manageMemory(sql, { ...scope, action }, "projectSync").pipe(
       Effect.mapError(
         ({ reason }) =>
           new OssSyncError({

@@ -41,7 +41,6 @@ export function projectTransfer(
   archive: Archive,
   id: string,
   title: string,
-  credentials: readonly string[],
   report?: (progress: OssProjectProgress) => void,
   projectId?: ProjectId,
   attachmentsDir = "",
@@ -347,8 +346,6 @@ export function projectTransfer(
     for (const hash of file.chunks) {
       const bytes = await get("文件/" + file.path, hash);
       if (bytes.length !== Math.min(remaining, 8 * 1024 * 1024)) throw bad();
-      if (credentials.some((key) => key && bytes.includes(key)))
-        throw new OssSyncError({ reason: "sensitive" });
       remaining -= bytes.length;
       digest.update(bytes);
       yield bytes;
