@@ -18,9 +18,13 @@ export async function confirmProjectSync(
   title: string,
   preview: NonNullable<OssSyncSnapshot["projectPreview"]>,
   gt: ReturnType<typeof useGT>,
-  run?: RunOssSync,
-  onError?: Parameters<RunOssSync>[1],
+  run: RunOssSync,
+  onError: NonNullable<Parameters<RunOssSync>[1]>,
 ): Promise<OssProjectTarget | null> {
+  if (target.direction === "upload" && preview.overwrite) {
+    onError(gt`Sync stopped to protect local data. Update Nexo and try again.`);
+    return null;
+  }
   let next = { ...target, previewId: preview.previewId };
   if (preview.overLimit) {
     const { files, bytes, entries } = preview.overLimit;
@@ -51,7 +55,7 @@ export async function confirmProjectSync(
     if (!(await requestConfirmDialog(lines.join("\n")))) return null;
     next = { ...next, confirmLargeProject: true };
     if (target.direction === "download") {
-      const detailed = (await run?.({ type: "projectPreview", target: next }, onError))
+      const detailed = (await run({ type: "projectPreview", target: next }, onError))
         ?.projectPreview;
       if (!detailed || detailed.overLimit) return null;
       preview = detailed;
@@ -60,7 +64,17 @@ export async function confirmProjectSync(
   }
   const impact = preview.overwrite;
   if (!impact) return next;
-  const lines = [gt`Fetch cloud data and replace local data in “${{ title }}”?`];
+  // Older servers can omit removals from the bounded list of affected conversations.
+  if (
+    impact.threadChanges.some((entry) => entry.action === "remove") ||
+    (!impact.preservesLocalThreads &&
+      (impact.threads > impact.threadChanges.length ||
+        impact.threadChanges.some((entry) => entry.action === "replace")))
+  ) {
+    onError(gt`Sync stopped to protect local data. Update Nexo and try again.`);
+    return null;
+  }
+  const lines = [gt`Fetch “${{ title }}” from the cloud? Local conversations will be kept.`];
   const deleted = impact.deletedFiles ?? 0;
   const paths = impact.filePaths.map((path) => path.replace(/\s+/g, " ").slice(0, 180));
   if (deleted) {
@@ -78,11 +92,9 @@ export async function confirmProjectSync(
       const name = entry.title.replace(/\s+/g, " ").slice(0, 160);
       const count = entry.messages;
       lines.push(
-        entry.action === "remove"
-          ? gt`Remove “${{ name }}” (${{ count }} local messages)`
-          : entry.action === "rename"
-            ? gt`Rename “${{ name }}”`
-            : gt`Replace history in “${{ name }}” (${{ count }} local messages affected)`,
+        entry.action === "rename"
+          ? gt`Rename “${{ name }}”`
+          : gt`Update attachments in “${{ name }}” (${{ count }} messages)`,
       );
     }
     const more = impact.threads - impact.threadChanges.length;
@@ -126,7 +138,7 @@ export function syncFailure(reason: unknown, gt: ReturnType<typeof useGT>) {
     case "overwrite":
       return gt`Run the fetch check again and review what will change on this device.`;
     case "remoteChanges":
-      return gt`Fetch cloud changes first. Local conversations are kept. If histories diverge, the cloud version is saved as a separate conversation. Back up files first as they may be overwritten or deleted.`;
+      return gt`Upload paused. No local data was changed. Review and fetch cloud updates before uploading again.`;
     case "size":
       return gt`The selection exceeds the sync limit. Choose less data.`;
     case "timeout":

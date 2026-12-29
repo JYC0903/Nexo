@@ -6,9 +6,9 @@
   "daaab48f0e2e84d0": "La rama, el commit o los cambios locales de Git difieren de la copia en la nube. Revísalos con Git.",
   "a880463be8ca5036": ["Copias en conflicto: ", ["files"]],
   "ee3c5f2d6a7afe74": "Este equipo tiene cambios que no se han subido. Súbelos primero desde «Proyectos locales» o descártalos antes de descargar.",
-  "f6967bc195c4cdb6": "Descarga primero los cambios de la nube. Se conservan las conversaciones locales. Si los historiales divergen, la versión de la nube se guarda como una conversación aparte. Haz una copia de seguridad de los archivos antes de descargar, ya que podrían sobrescribirse o eliminarse.",
   "78bb9dca07ee9274": "Upload conversations, attachments, confirmed memories, and non-Git project files to the cloud. Fetch them from Cloud projects on the other computer.",
   "8d6e815eebbab1ab": ["Descargar proyectos seleccionados (", ["count"], ")"],
+  "6298e376754f8e83": "Se detuvo la sincronización para proteger los datos locales. Actualiza Nexo y vuelve a intentarlo.",
   "0642b86ccc54765b": ["¿Subir los cambios de «", ["title"], "»?"],
   "71096a2a7248ecb8": ["Tamaño estimado de la subida: ", ["size"]],
   "fcec786fab83dfea": [
@@ -20,6 +20,11 @@
   "bf1c4920d519b494": ["Tamaño local: ", ["actual"], " (límite ", ["limit"], ")"],
   "b0ecca6044104814": ["Entradas examinadas: ", ["actual"], " (límite ", ["limit"], ")"],
   "50297183178077ab": "Los proyectos grandes pueden tardar más y generar cargos de OSS. Cancelar solo omite este proyecto.",
+  "10d6aebc2bc2ca90": [
+    "¿Descargar «",
+    ["title"],
+    "» de la nube? Se conservarán las conversaciones locales."
+  ],
   "335b8acd6e81ca13": "Primero extrae el repositorio Git y luego selecciona su proyecto local. La primera descarga solo descarga; las siguientes descargan los cambios de la nube.",
   "20e926ce1e2dd475": "Selecciona el proyecto local correspondiente. La primera descarga solo descarga; las siguientes descargan los cambios de la nube.",
   "e08d9f87f80f72b7": "Origen de la clave API",
@@ -23812,22 +23817,11 @@
   "208832a1839d98c9": "Error al obtener",
   "286b9f8b1178406b": "Obtención completada",
   "9214b68c22f06655": "Vuelve a comprobar la descarga y revisa los cambios en este dispositivo.",
+  "178c97d1dc361e14": "Subida en pausa. No se modificaron los datos locales. Revisa y descarga los cambios de la nube antes de volver a subir.",
   "0d072af80e9cbd33": "Pendientes",
-  "8e127c3c6605eea4": [
-    "¿Descargar de la nube y reemplazar los datos locales de «",
-    ["title"],
-    "»?"
-  ],
   "9fd54922428489c3": ["Conversaciones afectadas: ", ["count"]],
-  "31a5b6b90eff4f3c": ["Eliminar «", ["name"], "» (mensajes locales: ", ["count"], ")"],
   "944e2e8c1bcfe80d": ["Renombrar «", ["name"], "»"],
-  "0427baf5b3d7b5ce": [
-    "Reemplazar el historial de «",
-    ["name"],
-    "» (mensajes locales afectados: ",
-    ["count"],
-    ")"
-  ],
+  "8668a7456acf4a28": ["Actualizar los adjuntos de «", ["name"], "» (mensajes: ", ["count"], ")"],
   "579e3d31cb7eddfe": ["Y ", ["more"], " más"],
   "c22e6877076a9ef0": [
     "Se eliminarán definitivamente los archivos locales que no estén en la nube (",
@@ -23843,8 +23837,7 @@
   "be99f664c7292b2d": "Estado de la nube sin comprobar",
   "464a385ce416705f": ["Sincronizar ", ["title"], ": ", ["status"]],
   "c6d52080bc0bb6fd": "Git es diferente en este dispositivo. La descarga no modifica Git.",
-  "cfd0c53ecf7e35dd": "Revisar y descargar",
-  "5c429aaa2aae6db5": "Comprobar y subir",
+  "c7812d2e6ba1065a": "Subir a la nube",
   "ee771b9fb3c4bbf7": "Activar y subir",
   "86f25b810ed43bf5": "Historial",
   "ef93703f83f13d8a": "Últimas 20 transferencias desde el inicio del servicio.",

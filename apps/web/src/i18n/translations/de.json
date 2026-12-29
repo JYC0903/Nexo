@@ -6,9 +6,9 @@
   "daaab48f0e2e84d0": "Git-Branch, Commit oder lokale Änderungen weichen von der Cloud-Kopie ab. Prüfe sie mit Git.",
   "a880463be8ca5036": ["Konfliktkopien: ", ["files"]],
   "ee3c5f2d6a7afe74": "Auf diesem Computer gibt es Änderungen, die nicht hochgeladen wurden. Lade sie zuerst unter „Lokale Projekte“ hoch oder verwirf sie, bevor du abrufst.",
-  "f6967bc195c4cdb6": "Rufe zuerst die Cloud-Änderungen ab. Lokale Unterhaltungen bleiben erhalten. Bei abweichenden Verläufen wird die Cloud-Version als separate Unterhaltung gespeichert. Sichere vorher deine Dateien, da sie überschrieben oder gelöscht werden können.",
   "78bb9dca07ee9274": "Upload conversations, attachments, confirmed memories, and non-Git project files to the cloud. Fetch them from Cloud projects on the other computer.",
   "8d6e815eebbab1ab": ["Ausgewählte Projekte abrufen (", ["count"], ")"],
+  "6298e376754f8e83": "Zum Schutz lokaler Daten wurde die Synchronisierung gestoppt. Aktualisiere Nexo und versuche es erneut.",
   "0642b86ccc54765b": ["Änderungen an „", ["title"], "“ hochladen?"],
   "71096a2a7248ecb8": ["Geschätzte Uploadgröße: ", ["size"]],
   "fcec786fab83dfea": [
@@ -20,6 +20,11 @@
   "bf1c4920d519b494": ["Lokale Größe: ", ["actual"], " (Limit ", ["limit"], ")"],
   "b0ecca6044104814": ["Geprüfte Einträge: ", ["actual"], " (Limit ", ["limit"], ")"],
   "50297183178077ab": "Große Projekte können länger dauern und OSS-Kosten verursachen. Abbrechen überspringt nur dieses Projekt.",
+  "10d6aebc2bc2ca90": [
+    "„",
+    ["title"],
+    "“ aus der Cloud abrufen? Lokale Unterhaltungen bleiben erhalten."
+  ],
   "335b8acd6e81ca13": "Ziehe zuerst das Git-Repository und wähle dann das zugehörige lokale Projekt aus. Der erste Abruf lädt nur herunter. Spätere Abrufe laden Cloud-Änderungen herunter.",
   "20e926ce1e2dd475": "Wähle das passende lokale Projekt aus. Der erste Abruf lädt nur herunter. Spätere Abrufe laden Cloud-Änderungen herunter.",
   "e08d9f87f80f72b7": "Quelle des API-Schlüssels",
@@ -23879,18 +23884,11 @@
   "208832a1839d98c9": "Abruf fehlgeschlagen",
   "286b9f8b1178406b": "Abruf abgeschlossen",
   "9214b68c22f06655": "Prüfe den Abruf erneut und sieh dir die lokalen Änderungen an.",
+  "178c97d1dc361e14": "Upload angehalten. Lokale Daten wurden nicht geändert. Prüfe die Cloud-Änderungen und rufe sie vor dem erneuten Hochladen ab.",
   "0d072af80e9cbd33": "Ausstehend",
-  "8e127c3c6605eea4": ["Cloud-Daten abrufen und lokale Daten in „", ["title"], "“ ersetzen?"],
   "9fd54922428489c3": ["Betroffene Chats: ", ["count"]],
-  "31a5b6b90eff4f3c": ["„", ["name"], "“ entfernen (lokale Nachrichten: ", ["count"], ")"],
   "944e2e8c1bcfe80d": ["„", ["name"], "“ umbenennen"],
-  "0427baf5b3d7b5ce": [
-    "Verlauf in „",
-    ["name"],
-    "“ ersetzen (betroffene lokale Nachrichten: ",
-    ["count"],
-    ")"
-  ],
+  "8668a7456acf4a28": ["Anhänge in „", ["name"], "“ aktualisieren (Nachrichten: ", ["count"], ")"],
   "579e3d31cb7eddfe": ["Und ", ["more"], " weitere"],
   "c22e6877076a9ef0": [
     "Lokale Dateien, die in der Cloud fehlen, werden endgültig gelöscht (",
@@ -23906,8 +23904,7 @@
   "be99f664c7292b2d": "Cloud-Status nicht geprüft",
   "464a385ce416705f": [["title"], " synchronisieren: ", ["status"]],
   "c6d52080bc0bb6fd": "Git weicht auf diesem Gerät ab. Der Abruf ändert Git nicht.",
-  "cfd0c53ecf7e35dd": "Prüfen und abrufen",
-  "5c429aaa2aae6db5": "Prüfen und hochladen",
+  "c7812d2e6ba1065a": "In die Cloud hochladen",
   "ee771b9fb3c4bbf7": "Aktivieren und hochladen",
   "86f25b810ed43bf5": "Verlauf",
   "ef93703f83f13d8a": "Die letzten 20 Übertragungen seit dem Dienststart.",

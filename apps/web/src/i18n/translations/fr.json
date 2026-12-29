@@ -6,9 +6,9 @@
   "daaab48f0e2e84d0": "La branche, le commit ou les modifications locales Git diffèrent de la copie cloud. Vérifiez-les avec Git.",
   "a880463be8ca5036": ["Copies en conflit : ", ["files"]],
   "ee3c5f2d6a7afe74": "Cet ordinateur contient des modifications qui n'ont pas été envoyées. Envoyez-les d'abord depuis « Projets locaux », ou abandonnez-les avant de récupérer.",
-  "f6967bc195c4cdb6": "Récupérez d’abord les modifications du cloud. Les conversations locales sont conservées. Si les historiques divergent, la version du cloud est enregistrée dans une conversation distincte. Sauvegardez vos fichiers au préalable, car ils risquent d’être écrasés ou supprimés.",
   "78bb9dca07ee9274": "Upload conversations, attachments, confirmed memories, and non-Git project files to the cloud. Fetch them from Cloud projects on the other computer.",
   "8d6e815eebbab1ab": ["Récupérer les projets sélectionnés (", ["count"], ")"],
+  "6298e376754f8e83": "Synchronisation arrêtée pour protéger les données locales. Mettez Nexo à jour et réessayez.",
   "0642b86ccc54765b": ["Envoyer les modifications de « ", ["title"], " » ?"],
   "71096a2a7248ecb8": ["Volume estimé de l’envoi : ", ["size"]],
   "fcec786fab83dfea": [
@@ -20,6 +20,11 @@
   "bf1c4920d519b494": ["Taille locale : ", ["actual"], " (limite ", ["limit"], ")"],
   "b0ecca6044104814": ["Éléments analysés : ", ["actual"], " (limite ", ["limit"], ")"],
   "50297183178077ab": "La synchronisation des projets volumineux peut prendre du temps et entraîner des frais OSS. Annuler ignore uniquement ce projet.",
+  "10d6aebc2bc2ca90": [
+    "Récupérer « ",
+    ["title"],
+    " » depuis le cloud ? Les conversations locales seront conservées."
+  ],
   "335b8acd6e81ca13": "Récupérez d'abord le dépôt Git, puis sélectionnez son projet local. La première récupération ne fait que télécharger. Les suivantes téléchargent les modifications du cloud.",
   "20e926ce1e2dd475": "Sélectionnez le projet local correspondant. La première récupération ne fait que télécharger. Les suivantes téléchargent les modifications du cloud.",
   "e08d9f87f80f72b7": "Source de la clé API",
@@ -23920,19 +23925,14 @@
   "208832a1839d98c9": "Échec de la récupération",
   "286b9f8b1178406b": "Récupération terminée",
   "9214b68c22f06655": "Relancez la vérification du téléchargement et examinez les modifications locales.",
+  "178c97d1dc361e14": "Envoi suspendu. Aucune donnée locale n’a été modifiée. Vérifiez et récupérez les modifications du cloud avant de relancer l’envoi.",
   "0d072af80e9cbd33": "En attente",
-  "8e127c3c6605eea4": [
-    "Récupérer les données du cloud et remplacer les données locales de « ",
-    ["title"],
-    " » ?"
-  ],
   "9fd54922428489c3": ["Conversations concernées : ", ["count"]],
-  "31a5b6b90eff4f3c": ["Supprimer « ", ["name"], " » (messages locaux : ", ["count"], ")"],
   "944e2e8c1bcfe80d": ["Renommer « ", ["name"], " »"],
-  "0427baf5b3d7b5ce": [
-    "Remplacer l’historique de « ",
+  "8668a7456acf4a28": [
+    "Mettre à jour les pièces jointes de « ",
     ["name"],
-    " » (messages locaux concernés : ",
+    " » (messages concernés : ",
     ["count"],
     ")"
   ],
@@ -23951,8 +23951,7 @@
   "be99f664c7292b2d": "État du cloud non vérifié",
   "464a385ce416705f": ["Synchroniser ", ["title"], " : ", ["status"]],
   "c6d52080bc0bb6fd": "L’état Git diffère sur cet appareil. Le téléchargement ne modifie pas Git.",
-  "cfd0c53ecf7e35dd": "Vérifier et récupérer",
-  "5c429aaa2aae6db5": "Vérifier et envoyer",
+  "c7812d2e6ba1065a": "Envoyer vers le cloud",
   "ee771b9fb3c4bbf7": "Activer et envoyer",
   "86f25b810ed43bf5": "Historique",
   "ef93703f83f13d8a": "Les 20 derniers transferts depuis le démarrage du service.",

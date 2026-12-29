@@ -66,7 +66,9 @@ export function ProjectSyncControl(props: {
   sidebarRow?: string;
 }) {
   const local = useOssSyncEnvironment();
-  return local === props.environmentId ? <LocalProjectSyncControl {...props} /> : null;
+  return local === props.environmentId ? (
+    <LocalProjectSyncControl key={props.projectId} {...props} />
+  ) : null;
 }
 
 function LocalProjectSyncControl({
@@ -137,20 +139,9 @@ function LocalProjectSyncControl({
   } as const;
   const [Icon, label, color] = appearance[state];
   const name = gt`Sync ${{ title }}: ${{ status: label }}`;
-  const hasRemoteUpdates = overview.data?.cloud?.some(
-    (item) => item.cloudId === binding?.cloudId && item.hasUpdates,
-  );
-  const fetchFirst =
-    binding &&
-    (hasRemoteUpdates ||
-      state === "both" ||
-      state === "download" ||
-      (state === "failed" &&
-        (latest?.direction === "download" || binding.lastError === "remoteChanges")) ||
-      (state === "skipped" && latest?.direction === "download"));
   const disabled = !!live.progress || pending;
 
-  async function transfer(direction: OssProjectTarget["direction"]) {
+  function transfer(direction: OssProjectTarget["direction"]) {
     if (locked.current || live.progress) return;
     locked.current = true;
     const ticket = generation.current;
@@ -166,11 +157,13 @@ function LocalProjectSyncControl({
       if (reason === "remoteChanges" || reason === "conflict") overview.refresh();
       return null;
     };
-    try {
+    async function previewAndTransfer() {
       const target = { ...base, direction };
       const preview = (await run({ type: "projectPreview", target }))?.projectPreview;
       if (!preview) return;
-      const confirmed = await confirmProjectSync(target, title, preview, gt, run);
+      const confirmed = await confirmProjectSync(target, title, preview, gt, run, (message) => {
+        if (ticket === generation.current) setFeedback({ error: true, message });
+      });
       if (!confirmed || ticket !== generation.current) return;
       const result = await run({ type: "projectSync", target: confirmed });
       if (!result) return;
@@ -187,16 +180,23 @@ function LocalProjectSyncControl({
         skippedThreads: result.projectPreview?.skippedThreads,
         ...(result.continueThreadId ? { threadId: result.continueThreadId } : {}),
       });
-    } finally {
+    }
+    return previewAndTransfer().finally(() => {
       locked.current = false;
       setPending(false);
-    }
+    });
   }
 
   const recentThread = feedback?.threadId ?? latest?.continueThreadId;
   const lastSync = binding?.lastSync ? new Date(binding.lastSync).toLocaleString() : null;
   return (
-    <Popover open={open} onOpenChange={setOpen}>
+    <Popover
+      open={open}
+      onOpenChange={(next) => {
+        if (!next && !pending) setFeedback(null);
+        setOpen(next);
+      }}
+    >
       <PopoverTrigger
         render={
           <Button
@@ -214,11 +214,28 @@ function LocalProjectSyncControl({
       </PopoverTrigger>
       <PopoverPopup width="md" align="end" aria-label={name}>
         <div className="space-y-3 text-sm">
-          <div>
-            <p className="font-semibold wrap-anywhere" dir="auto">
-              {title}
-            </p>
-            <p className="text-muted-foreground">{label}</p>
+          <div className="flex items-start justify-between gap-2">
+            <div className="min-w-0">
+              <p className="font-semibold wrap-anywhere" dir="auto">
+                {title}
+              </p>
+              <p className="text-muted-foreground">{label}</p>
+            </div>
+            {(configured || overview.failed) && (
+              <Button
+                size="icon-sm"
+                title={gt`Refresh`}
+                aria-label={gt`Refresh`}
+                variant="ghost"
+                disabled={disabled || overview.checking}
+                onClick={() => {
+                  setFeedback(null);
+                  overview.refresh();
+                }}
+              >
+                <RefreshCwIcon aria-hidden />
+              </Button>
+            )}
           </div>
           {progress ? (
             <div role="status" className="space-y-1">
@@ -271,21 +288,19 @@ function LocalProjectSyncControl({
                 <Button
                   size="sm"
                   disabled={disabled || state === "missing"}
-                  onClick={() => void transfer(fetchFirst ? "download" : "upload")}
+                  onClick={() => void transfer("upload")}
                 >
-                  {fetchFirst
-                    ? gt`Review and fetch`
-                    : binding
-                      ? gt`Check and upload`
-                      : gt`Enable and upload`}
+                  <CloudUploadIcon aria-hidden />
+                  {binding ? gt`Upload to cloud` : gt`Enable and upload`}
                 </Button>
-                {binding && !fetchFirst && state !== "missing" && (
+                {binding && (
                   <Button
                     size="sm"
                     variant="outline"
-                    disabled={disabled}
+                    disabled={disabled || state === "missing"}
                     onClick={() => void transfer("download")}
                   >
+                    <CloudDownloadIcon aria-hidden />
                     {gt`Fetch from cloud`}
                   </Button>
                 )}
@@ -298,14 +313,6 @@ function LocalProjectSyncControl({
                   className="text-primary underline-offset-4 hover:underline"
                 >{gt`Configure OSS`}</Link>
               )
-            )}
-            {(configured || overview.failed) && (
-              <Button
-                size="sm"
-                variant="ghost"
-                disabled={disabled || overview.checking}
-                onClick={overview.refresh}
-              >{gt`Refresh`}</Button>
             )}
           </div>
           {recentThread && !progress && (

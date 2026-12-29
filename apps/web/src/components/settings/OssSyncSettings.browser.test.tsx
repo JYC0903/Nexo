@@ -137,14 +137,95 @@ const remoteUpdate = {
   cloudProjects: [{ ...projectBinding, threads: 2, files: 0, updatedAt: time, hasUpdates: true }],
 };
 
+it("keeps upload separate from fetching even when the cloud has updates", async () => {
+  let cloudChanged = true;
+  using rpc = vi.spyOn(ossSync, "run").mockImplementation((_, { input }) => {
+    if (input.type === "projectPreview") {
+      if (cloudChanged) return Effect.fail(new OssSyncError({ reason: "remoteChanges" }));
+      return success({ projectPreview });
+    }
+    if (input.type === "projectSync") return success({ result: "uploaded" });
+    return success(remoteUpdate);
+  });
+  await using screen = await render(settings({ view: "quick" }));
+  await screen.getByRole("button", { name: "Sync Office: Cloud changes to fetch" }).click();
+  const upload = page.getByRole("button", { name: "Upload to cloud" });
+  await upload.click();
+  await expect.element(page.getByRole("dialog").getByText(/Upload paused/)).toBeVisible();
+  await expect.element(upload).toBeEnabled();
+  await expect.element(page.getByRole("button", { name: "Fetch from cloud" })).toBeEnabled();
+  expect(
+    rpc.mock.calls
+      .map((call) => call[1].input)
+      .filter((input) => input.type === "projectPreview" || input.type === "projectSync"),
+  ).toEqual([{ type: "projectPreview", target: { projectId, mode: "auto", direction: "upload" } }]);
+  cloudChanged = false;
+  await upload.click();
+  await expect.element(page.getByRole("dialog").getByText("Uploaded to OSS.")).toBeVisible();
+  expect(
+    rpc.mock.calls.map((call) => call[1].input).filter((input) => input.type === "projectSync"),
+  ).toEqual([
+    {
+      type: "projectSync",
+      target: { projectId, mode: "auto", direction: "upload", previewId: projectPreview.previewId },
+    },
+  ]);
+});
+
+it("blocks local overwrites on upload and unsafe conversation changes on legacy fetches", async () => {
+  const changes = [
+    { threads: 0, threadChanges: [], files: 1, filePaths: ["notes.txt"] },
+    {
+      threads: 1,
+      threadChanges: [{ action: "remove" as const, title: "Local only", messages: 2 }],
+    },
+    { threads: 1, threadChanges: [{ action: "replace" as const, title: "Draft", messages: 3 }] },
+    {
+      threads: 13,
+      threadChanges: Array.from({ length: 12 }, () => ({
+        action: "rename" as const,
+        title: "Draft",
+        messages: 0,
+      })),
+    },
+  ];
+  using rpc = vi.spyOn(ossSync, "run").mockImplementation((_, { input }) => {
+    if (input.type === "projectPreview")
+      return success({
+        projectPreview: {
+          ...projectPreview,
+          overwrite: {
+            memories: 0,
+            files: 0,
+            filePaths: [],
+            ...changes.shift()!,
+          },
+        },
+      });
+    return success(remoteUpdate);
+  });
+  await using screen = await render(settings({ view: "quick" }));
+  await screen.getByRole("button", { name: "Sync Office: Cloud changes to fetch" }).click();
+  const attempts = changes.length;
+  for (let index = 0; index < attempts; index++) {
+    const name = index === 0 ? "Upload to cloud" : "Fetch from cloud";
+    await page.getByRole("button", { name }).click();
+    await expect.element(page.getByRole("dialog").getByText(/Sync stopped/)).toBeVisible();
+    expect(page.getByRole("alertdialog").query()).toBeNull();
+  }
+  expect(changes).toHaveLength(0);
+  expect(rpc.mock.calls.some((call) => call[1].input.type === "projectSync")).toBe(false);
+});
+
 it("shares one read-only cloud check, allows cancelling an overwrite and links to the fetched thread", async () => {
   const impact = {
     ...projectPreview,
     skipped: 0,
     overwrite: {
       threads: 2,
+      preservesLocalThreads: true as const,
       threadChanges: [
-        { action: "remove" as const, title: "Local only", messages: 2 },
+        { action: "rename" as const, title: "Meeting", messages: 0 },
         { action: "replace" as const, title: "Draft", messages: 3 },
       ],
       files: 2,
@@ -171,11 +252,13 @@ it("shares one read-only cloud check, allows cancelling an overwrite and links t
   const calls = () => rpc.mock.calls.map((call) => call[1].input);
   expect(calls().map((input) => input.type)).toEqual(["status", "projectList"]);
   await open.click();
-  const fetch = page.getByRole("button", { name: "Review and fetch" });
+  const fetch = page.getByRole("button", { name: "Fetch from cloud" });
   await fetch.click();
   const dialog = page.getByRole("alertdialog");
   await expect.element(dialog).toBeVisible();
-  expect(dialog.element().textContent).toContain("Local only");
+  expect(dialog.element().textContent).toContain("Meeting");
+  expect(dialog.element().textContent).toContain("Update attachments");
+  expect(dialog.element().textContent).not.toContain("Replace history");
   expect(dialog.element().textContent).toContain("Draft");
   expect(dialog.element().textContent).toContain("permanently deleted (1)");
   expect(dialog.element().textContent).toContain("notes/local.txt");
@@ -183,7 +266,7 @@ it("shares one read-only cloud check, allows cancelling an overwrite and links t
   await page.getByRole("button", { name: "Cancel" }).click();
   await expect.element(dialog).not.toBeInTheDocument();
   expect(calls().some((input) => input.type === "projectSync")).toBe(false);
-  if (!fetch.query()) await open.click();
+  if (open.element().getAttribute("aria-expanded") !== "true") await open.click();
   await fetch.click();
   await page.getByRole("button", { name: "Confirm" }).click();
   await expect
@@ -198,7 +281,7 @@ it("shares one read-only cloud check, allows cancelling an overwrite and links t
         confirmOverwrite: true,
       },
     });
-  if (!page.getByRole("link", { name: "Continue conversation" }).query()) await open.click();
+  if (open.element().getAttribute("aria-expanded") !== "true") await open.click();
   await expect
     .element(page.getByRole("link", { name: "Continue conversation" }))
     .toHaveAttribute("href", "/local/latest");
@@ -261,6 +344,12 @@ it.each([340, 1280])(
     await expect
       .element(page.getByRole("dialog").getByText("季度业务指标分析与下季度工作计划"))
       .toBeVisible();
+    const upload = page.getByRole("button", { name: "上传到云端" });
+    const fetch = page.getByRole("button", { name: "从云端获取" });
+    await expect.element(upload).toBeVisible();
+    await expect.element(fetch).toBeVisible();
+    expect(upload.element().getBoundingClientRect().left).toBeGreaterThanOrEqual(0);
+    expect(fetch.element().getBoundingClientRect().right).toBeLessThanOrEqual(width);
   },
 );
 
@@ -278,7 +367,7 @@ it("does not treat approval of a large fetch as consent to replace local data", 
   });
   await using screen = await render(settings({ view: "quick" }));
   await screen.getByRole("button", { name: "Sync Office: Cloud changes to fetch" }).click();
-  await page.getByRole("button", { name: "Review and fetch" }).click();
+  await page.getByRole("button", { name: "Fetch from cloud" }).click();
   await page.getByRole("button", { name: "Confirm" }).click();
   await expect.element(page.getByText(/draft\.txt/)).toBeVisible();
   await page.getByRole("button", { name: "Cancel" }).click();
@@ -424,7 +513,7 @@ it("selects linked local projects by default and offers fetching cloud changes o
   await button("Upload selected projects (1)").click();
   await expect.element(button("Fetch cloud changes")).toBeVisible();
   expect(screen.getByRole("alert").element().textContent).toContain(
-    "Local conversations are kept. If histories diverge, the cloud version is saved as a separate conversation.",
+    "Upload paused. No local data was changed.",
   );
   await button("Fetch cloud changes").click();
   expect(rpc.mock.calls.at(-1)?.[1].input).toEqual({ type: "projectList" });

@@ -405,11 +405,20 @@ export function OssSyncProjects({
         option.title,
         preview,
         gt,
+        run,
+        (message) => {
+          error = message;
+        },
       );
       if (ticket !== uploadBatch.current) return;
       if (!confirmed) {
         remaining.add(option.id);
-        updateBatchRow(option.id, { status: "done", message: gt`Skipped this project.` });
+        updateBatchRow(
+          option.id,
+          error
+            ? { status: "error", message: error }
+            : { status: "done", message: gt`Skipped this project.` },
+        );
         continue;
       }
       error = undefined;
