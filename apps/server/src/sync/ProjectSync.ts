@@ -18,6 +18,7 @@ import { digestLocalFile, encode, projectTransfer } from "./ProjectTransfer.ts";
 import {
   createArchive,
   historyId,
+  sameAttachments,
   sameMessageCore,
   sameSyncMessage,
   sameSyncMessages,
@@ -438,14 +439,17 @@ const inspectOverwrite = Effect.fn("OssSync.inspectOverwrite")(function* (
       );
       continue;
     }
-    let prefix = 0;
-    while (
-      prefix < local.messages.length &&
-      prefix < cloud.length &&
-      sameSyncMessage(local.messages[prefix]!, cloud[prefix])
-    )
-      prefix++;
-    const changed = history.kind === "repair" ? 0 : local.messages.length - prefix;
+    const repair = history.kind === "repair" ? history.repair : undefined;
+    const inserted = repair ? repair.through - repair.positions.length : 0;
+    let changed = 0;
+    for (const [i, message] of local.messages.entries()) {
+      const incoming = cloud[repair?.positions[i] ?? i + inserted];
+      if (
+        incoming?.attachments?.length &&
+        !sameAttachments(message.attachments, incoming.attachments)
+      )
+        changed++;
+    }
     const action = changed ? "replace" : local.title !== row.title ? "rename" : null;
     if (action) {
       threads++;
@@ -473,6 +477,7 @@ const inspectOverwrite = Effect.fn("OssSync.inspectOverwrite")(function* (
       threads || files || memories
         ? {
             threads,
+            preservesLocalThreads: true as const,
             threadChanges,
             files,
             filePaths,

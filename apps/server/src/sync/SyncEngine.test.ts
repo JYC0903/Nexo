@@ -1076,6 +1076,7 @@ it.effect("syncs chat attachments unencrypted and restores them on the other dev
         },
       ],
     });
+    a.messages.push(message(1), message(2));
     const sent = yield* a.project("upload");
     const id = sent.projectBindings![0]!.cloudId;
     assert.isTrue(
@@ -1089,6 +1090,10 @@ it.effect("syncs chat attachments unencrypted and restores them on the other dev
       yield* fs.readFileString(path.join(b.attachmentsDir, `${attachmentId}.png`)),
       bytes,
     );
+    b.messages[0] = message(0);
+    const impact = (yield* b.preview("download")).projectPreview?.overwrite;
+    assert.isTrue(impact?.preservesLocalThreads);
+    assert.equal(impact?.threadChanges[0]?.messages, 1);
   }).pipe(Effect.provide(layer)),
 );
 

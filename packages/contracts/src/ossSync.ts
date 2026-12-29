@@ -161,6 +161,8 @@ export const OssSyncSnapshot = Schema.Struct({
       overwrite: Schema.optionalKey(
         Schema.Struct({
           threads: NonNegativeInt,
+          // With this guarantee, "replace" only updates attachment references on existing messages.
+          preservesLocalThreads: Schema.optionalKey(Schema.Literal(true)),
           threadChanges: Schema.Array(
             Schema.Struct({
               title: Schema.String,
