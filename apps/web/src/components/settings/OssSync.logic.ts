@@ -26,6 +26,9 @@ export async function confirmProjectSync(
     return null;
   }
   let next = { ...target, previewId: preview.previewId };
+  const cloudDeletes =
+    target.direction === "upload" && preview.cloudDeletes?.files ? preview.cloudDeletes : undefined;
+  let cloudDeleteConfirmed = false;
   if (preview.overLimit) {
     const { files, bytes, entries } = preview.overLimit;
     const lines: string[] = [];
@@ -36,6 +39,10 @@ export async function confirmProjectSync(
         if (preview.pendingFiles)
           lines.push(gt`Pending files ${{ pending: preview.pendingFiles }}`);
       }
+      if (cloudDeletes)
+        lines.push(
+          gt`Files missing locally will also be deleted from the cloud: ${{ size: formatBytes(cloudDeletes.bytes) }}`,
+        );
     } else {
       lines.push(gt`Fetch “${{ title }}” above the default limits this time?`);
       if (files)
@@ -53,7 +60,12 @@ export async function confirmProjectSync(
       gt`Large projects may take longer and incur OSS charges. Cancel to skip this project.`,
     );
     if (!(await requestConfirmDialog(lines.join("\n")))) return null;
-    next = { ...next, confirmLargeProject: true };
+    next = {
+      ...next,
+      confirmLargeProject: true,
+      ...(cloudDeletes ? { confirmCloudDelete: true as const } : {}),
+    };
+    cloudDeleteConfirmed = !!cloudDeletes;
     if (target.direction === "download") {
       const detailed = (await run({ type: "projectPreview", target: next }, onError))
         ?.projectPreview;
@@ -61,6 +73,20 @@ export async function confirmProjectSync(
       preview = detailed;
       next = { ...next, previewId: detailed.previewId };
     }
+  }
+  if (cloudDeletes && !cloudDeleteConfirmed) {
+    const lines = [
+      gt`Upload changes to “${{ title }}”?`,
+      gt`Files missing locally will also be deleted from the cloud: ${{ size: formatBytes(cloudDeletes.bytes) }}`,
+    ];
+    if (
+      !(await requestConfirmDialog(lines.join("\n"), {
+        variant: "destructive",
+        initialFocus: "cancel",
+      }))
+    )
+      return null;
+    next = { ...next, confirmCloudDelete: true };
   }
   const impact = preview.overwrite;
   if (!impact) return next;
@@ -137,6 +163,8 @@ export function syncFailure(reason: unknown, gt: ReturnType<typeof useGT>) {
       return gt`This computer has changes that were not uploaded. Upload them from Local projects first, or discard them before fetching.`;
     case "overwrite":
       return gt`Run the fetch check again and review what will change on this device.`;
+    case "cloudDelete":
+      return gt`Run the upload check again and confirm the cloud files to delete.`;
     case "remoteChanges":
       return gt`Upload paused. No local data was changed. Review and fetch cloud updates before uploading again.`;
     case "size":

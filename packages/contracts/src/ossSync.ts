@@ -19,6 +19,7 @@ export const OssProjectTarget = Schema.Struct({
   previewId: Schema.optionalKey(previewId),
   confirmLargeProject: Schema.optionalKey(Schema.Literal(true)),
   confirmOverwrite: Schema.optionalKey(Schema.Literal(true)),
+  confirmCloudDelete: Schema.optionalKey(Schema.Literal(true)),
   projectId: ProjectId,
   cloudId: Schema.optionalKey(syncId),
   mode: Schema.Literals(["auto", "git", "full"]),
@@ -158,6 +159,12 @@ export const OssSyncSnapshot = Schema.Struct({
       pendingFiles: NonNegativeInt,
       gitMismatch: Schema.Boolean,
       conflictFiles: Schema.optionalKey(Schema.Array(Schema.String).check(Schema.isMaxLength(32))),
+      cloudDeletes: Schema.optionalKey(
+        Schema.Struct({
+          files: NonNegativeInt,
+          bytes: NonNegativeInt,
+        }),
+      ),
       overwrite: Schema.optionalKey(
         Schema.Struct({
           threads: NonNegativeInt,
@@ -192,6 +199,7 @@ export class OssSyncError extends Schema.TaggedError<OssSyncError>()("OssSyncErr
     "conflict",
     "localChanges",
     "overwrite",
+    "cloudDelete",
     "remoteChanges",
     "size",
     "timeout",

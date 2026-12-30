@@ -38,6 +38,7 @@ const manifest = Schema.Struct({
 export type Manifest = typeof manifest.Type;
 export type ArchiveStore = Pick<ReturnType<typeof createOssStore>, "list" | "get" | "put"> & {
   readonly maxKeyBytes?: number;
+  readonly delete?: (key: string) => Promise<void>;
 };
 const isPage = Schema.is(Schema.Array(message));
 const isStoreError = Schema.is(OssStoreError);

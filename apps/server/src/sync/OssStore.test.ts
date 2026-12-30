@@ -63,6 +63,24 @@ describe("OSS V4", () => {
     expect(send).toHaveBeenCalledTimes(3);
   });
 
+  it("deletes objects with signed DELETE requests and treats a missing key as already deleted", async () => {
+    using _clock = vi.spyOn(Date, "now").mockReturnValue(1797465600000);
+    const send = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(new Response(null, { status: 204 }))
+      .mockResolvedValueOnce(new Response(null, { status: 404 }));
+    const store = createOssStore(config, send);
+    await store.delete("文件 +a.bin");
+    await store.delete("missing");
+    expect(send.mock.calls[0]?.[0]).toBe(
+      "https://bucket.oss-cn-hangzhou.aliyuncs.com/nexo-sync/%E6%96%87%E4%BB%B6%20%2Ba.bin",
+    );
+    expect(new Headers(send.mock.calls[0]?.[1]?.headers).get("authorization")).toMatch(
+      /^OSS4-HMAC-SHA256 Credential=ak\//,
+    );
+    expect(send.mock.calls.map(([, init]) => init?.method)).toEqual(["DELETE", "DELETE"]);
+  });
+
   it("rejects unscoped paths, traversal, insecure hosts and keys returned outside the prefix", async () => {
     const send = vi.fn<typeof fetch>().mockResolvedValueOnce(page("nexo-sync-2/x"));
     expect(() => createOssStore({ ...config, prefix: "" }, send)).toThrow("config");

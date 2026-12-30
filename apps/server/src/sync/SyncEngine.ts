@@ -20,7 +20,12 @@ import * as Stream from "effect/Stream";
 import type { ServerSecretStore } from "../auth/ServerSecretStore.ts";
 import type { ProjectOperationError } from "../project/ProjectService.ts";
 import { fail, failure, io, syncLabel } from "./SyncIO.ts";
-import { syncProject, type ProjectDeps } from "./ProjectSync.ts";
+import {
+  executePreparedProject,
+  syncProject,
+  type PreparedProject,
+  type ProjectDeps,
+} from "./ProjectSync.ts";
 import { projectArchive } from "./ProjectArchive.ts";
 import {
   clearState,
@@ -113,6 +118,7 @@ export const makeEngine = Effect.fn("OssSync.make")(function* (
     return yield* loadState(deps.sql, deps.secrets);
   });
   const persist = (state: SyncState) => saveState(deps.sql, deps.secrets, state);
+  const prepared = new Map<string, PreparedProject>();
   let active: ActiveTask | undefined;
   let lastResult: OssSyncTaskResult | null = null;
   let recentResults: readonly OssSyncTaskResult[] = [];
@@ -196,7 +202,29 @@ export const makeEngine = Effect.fn("OssSync.make")(function* (
       publish();
     };
     const work = Effect.gen(function* () {
-      const data = yield* syncProject(deps, state, target, action === "projectPreview", report);
+      const data = yield* action === "projectSync" && target.direction === "upload"
+        ? (() => {
+            const pending = target.previewId ? prepared.get(target.previewId) : undefined;
+            if (pending?.projectId === target.projectId) {
+              const invalid =
+                (pending.scan.files.overLimit && !target.confirmLargeProject) ||
+                (pending.plan.filePlan.cloudDeletes.files > 0 && !target.confirmCloudDelete) ||
+                (pending.inspected?.impact && !target.confirmOverwrite);
+              if (!invalid) prepared.delete(target.previewId!);
+              return executePreparedProject(deps, pending, target, report);
+            }
+            return syncProject(deps, state, target, false, report);
+          })()
+        : syncProject(deps, state, target, action === "projectPreview", report);
+      if (action === "projectPreview" && "prepared" in data && data.prepared) {
+        for (const [id, pending] of prepared)
+          if (pending.projectId === target.projectId) prepared.delete(id);
+        if (prepared.size >= 8) {
+          const oldest = prepared.keys().next().value;
+          if (oldest) prepared.delete(oldest);
+        }
+        prepared.set(data.prepared.previewId, data.prepared);
+      }
       const next = data.link ? withProject(state, data.link) : state;
       if (data.link) yield* persist(next);
       if (action === "projectSync") {
@@ -273,6 +301,7 @@ export const makeEngine = Effect.fn("OssSync.make")(function* (
     }
     if (input.type === "clear") {
       yield* clearState(deps.sql, deps.secrets);
+      prepared.clear();
       lastResult = null;
       recentResults = [];
       publish();
@@ -298,6 +327,7 @@ export const makeEngine = Effect.fn("OssSync.make")(function* (
         return yield* fail("conflict");
       const next: SyncState = state ? { ...state, config } : { config, projects: [], bindings: [] };
       yield* persist(next);
+      prepared.clear();
       return snapshot(next);
     }
     if (!state) return yield* fail("config");
@@ -322,6 +352,7 @@ export const makeEngine = Effect.fn("OssSync.make")(function* (
       return { ...snapshot(state), cloudProjects };
     }
     if (input.type === "projectUnlink") {
+      prepared.clear();
       const next: SyncState = {
         ...state,
         projects: state.projects.filter((p) => p.projectId !== input.projectId),

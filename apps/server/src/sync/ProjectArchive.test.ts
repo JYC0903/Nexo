@@ -28,6 +28,9 @@ function fixture() {
       if (objects.has(path)) throw new OssStoreError({ code: "conflict" });
       objects.set(path, data);
     },
+    delete: async (path) => {
+      objects.delete(path);
+    },
   };
   const archive = projectArchive(store, key);
   const snapshot = async (project = id): Promise<ProjectData> => {

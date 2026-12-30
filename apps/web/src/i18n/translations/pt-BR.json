@@ -3,6 +3,7 @@
   "8ff56ca5e2b4b678": ["Dispositivo de origem: ", ["device"]],
   "046951bededd6a0b": ["Git: ", ["git"]],
   "3f30ac47f0b81627": ["Arquivos pendentes ", ["pending"]],
+  "4f46a894216c3f44": ["Files missing locally will also be deleted from the cloud: ", ["size"]],
   "daaab48f0e2e84d0": "A branch, o commit ou as alterações locais do Git diferem da cópia na nuvem. Verifique-as com o Git.",
   "a880463be8ca5036": ["Cópias em conflito: ", ["files"]],
   "ee3c5f2d6a7afe74": "Este computador tem alterações que não foram enviadas. Envie-as primeiro em “Projetos locais” ou descarte-as antes de buscar.",
@@ -23869,5 +23870,6 @@
   "47a0e4da58551ef9": "Conversa de fluxo de trabalho",
   "2e129e752b18faf4": "Conversa transferida ou em transferência",
   "82914f58ccb5416f": "Conversa indisponível para sincronização",
-  "2ed8e1b8b058f449": "Conversas ignoradas"
+  "2ed8e1b8b058f449": "Conversas ignoradas",
+  "ca49b14b8bf43043": "Run the upload check again and confirm the cloud files to delete."
 }

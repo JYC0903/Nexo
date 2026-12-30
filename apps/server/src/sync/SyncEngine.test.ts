@@ -68,6 +68,9 @@ const setup = Effect.gen(function* () {
         }
       }
     },
+    async delete(key) {
+      objects.delete(key);
+    },
   };
   const device = Effect.fn("test.device")(function* (name: string) {
     const workspace = { root: yield* fs.makeTempDirectoryScoped({ prefix: "nexo-sync-" }) };
@@ -172,6 +175,7 @@ const setup = Effect.gen(function* () {
           ...target,
           previewId: projectPreview!.previewId,
           ...(projectPreview?.overwrite ? { confirmOverwrite: true } : {}),
+          ...(projectPreview?.cloudDeletes ? { confirmCloudDelete: true } : {}),
         },
       });
     });
@@ -226,15 +230,6 @@ it.effect(
       };
       assert.equal((yield* Effect.flip(a.run({ type: "projectSync", target }))).reason, "size");
       const confirmed = { ...target, confirmLargeProject: true as const };
-      const sensitive = path.join(a.workspace.root, "a.md");
-      yield* fs.writeFileString(sensitive, "token: synthetic value");
-      assert.equal(
-        (yield* Effect.flip(a.run({ type: "projectSync", target: confirmed }))).reason,
-        "conflict",
-      );
-      assert.equal((yield* a.preview("upload")).projectPreview?.pendingFiles, 2);
-      assert.equal(objects.size, 0);
-      yield* fs.remove(sensitive);
       const stored = () => [...objects.values()].reduce((sum, data) => sum + data.byteLength, 0);
       const upload = (previewId: string) =>
         a.run({ type: "projectSync", target: { ...confirmed, previewId } });
@@ -294,20 +289,6 @@ it.effect(
       });
       assert.equal(objects.size, 0);
       yield* fs.writeFileString(path.join(a.workspace.root, "新资料.bin"), "more");
-      assert.equal(
-        (yield* Effect.flip(
-          a.run({
-            type: "projectSync",
-            target: {
-              ...a.projectTarget,
-              direction: "upload",
-              previewId: projectPreview!.previewId,
-            },
-          }),
-        )).reason,
-        "conflict",
-      );
-      assert.equal(objects.size, 0);
       const first = yield* a.project("upload");
       assert.equal(first.result, "uploaded");
       assert.equal(first.projectBindings![0]!.sourceDevice, "office-host");
@@ -504,6 +485,76 @@ it.effect("fetching deletes local-only files and keeps a copy only for conflicti
     assert.equal((yield* b.project("download")).result, "unchanged");
     assert.equal(objects.size, before);
   }).pipe(Effect.provide(layer)),
+);
+
+it.effect("uploads the confirmed preview plan without rechecking local changes", () =>
+  Effect.gen(function* () {
+    const { a, objects, fs } = yield* setup;
+    const path = yield* Path.Path;
+    yield* a.save;
+    yield* fs.writeFileString(a.report, "first");
+    const preview = (yield* a.preview("upload")).projectPreview!;
+    assert.equal(preview.pendingFiles, 1);
+    yield* fs.writeFileString(path.join(a.workspace.root, "late.txt"), "late");
+    const uploaded = yield* a.run({
+      type: "projectSync",
+      target: {
+        ...a.projectTarget,
+        direction: "upload",
+        previewId: preview.previewId,
+      },
+    });
+    assert.equal(uploaded.result, "uploaded");
+    assert.isFalse([...objects.keys()].some((key) => key.includes("/文件/late.txt/")));
+    assert.equal((yield* a.preview("upload")).projectPreview?.pendingFiles, 1);
+  }).pipe(Effect.provide(layer)),
+);
+
+it.effect(
+  "uploading deletes cloud-only files and their chunks, and the other device removes them on fetch",
+  () =>
+    Effect.gen(function* () {
+      const { a, b, objects, fs } = yield* setup;
+      const path = yield* Path.Path;
+      yield* a.save;
+      yield* b.save;
+      a.messages.push(message(0));
+      const removed = path.join(a.workspace.root, "extra.txt");
+      yield* fs.writeFileString(a.report, "keep");
+      yield* fs.writeFileString(removed, "delete me");
+      const first = yield* a.project("upload");
+      const id = first.projectBindings![0]!.cloudId;
+      yield* b.project("download", id);
+      assert.equal(yield* fs.readFileString(path.join(b.workspace.root, "extra.txt")), "delete me");
+      const chunk = [...objects.keys()].find((key) => key.includes("/文件/extra.txt/"));
+      assert.isDefined(chunk);
+      yield* fs.remove(removed);
+      const preview = (yield* a.preview("upload")).projectPreview!;
+      assert.deepEqual(preview.cloudDeletes, { files: 1, bytes: Buffer.byteLength("delete me") });
+      assert.equal(preview.pendingFiles, 0);
+      assert.isTrue(objects.has(chunk!));
+      const target = {
+        ...a.projectTarget,
+        direction: "upload" as const,
+        previewId: preview.previewId,
+      };
+      assert.equal(
+        (yield* Effect.flip(a.run({ type: "projectSync", target }))).reason,
+        "cloudDelete",
+      );
+      assert.isTrue(objects.has(chunk!));
+      const uploaded = yield* a.run({
+        type: "projectSync",
+        target: { ...target, confirmCloudDelete: true },
+      });
+      assert.equal(uploaded.result, "uploaded");
+      assert.isFalse(objects.has(chunk!));
+      assert.isTrue([...objects.keys()].some((key) => key.includes("/文件/report.md/")));
+      const fetched = yield* b.project("download");
+      assert.equal(fetched.result, "downloaded");
+      assert.isFalse(yield* fs.exists(path.join(b.workspace.root, "extra.txt")));
+      assert.equal(yield* fs.readFileString(b.report), "keep");
+    }).pipe(Effect.provide(layer)),
 );
 
 it.effect(

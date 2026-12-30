@@ -324,6 +324,28 @@ export function projectArchive(
     return published;
   }
 
+  async function deleteFileChunks(
+    id: string,
+    title: string,
+    files: readonly Pick<ProjectData["files"][number], "path" | "chunks">[],
+  ) {
+    const remove = store.delete;
+    if (!remove) return;
+    const keys = new Set<string>();
+    for (const file of files)
+      for (const digest of file.chunks) keys.add(object(id, title, "文件/" + file.path, digest));
+    const pending = [...keys];
+    await Promise.all(
+      Array.from({ length: Math.min(4, pending.length) }, async () => {
+        for (;;) {
+          const key = pending.pop();
+          if (key === undefined) return;
+          await remove(key);
+        }
+      }),
+    );
+  }
+
   return {
     estimate,
     list: () => list(),
@@ -335,5 +357,6 @@ export function projectArchive(
     putAttachment,
     getAttachment,
     indexObjects,
+    deleteFileChunks,
   };
 }

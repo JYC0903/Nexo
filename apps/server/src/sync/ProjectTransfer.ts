@@ -49,6 +49,7 @@ export function projectTransfer(
   // Transfer bytes are counted at the storage boundary so progress and speed cover
   // encrypted objects and attachment chunks alike.
   const meter = { bytes: 0, transferred: 0, totalBytes: 0, counting: false };
+  let reporter = report;
   let last:
     | { phase: OssProjectProgress["phase"]; current: number; total: number; item: string }
     | undefined;
@@ -60,7 +61,7 @@ export function projectTransfer(
       meter.counting && (last.phase === "upload" || last.phase === "download")
         ? { bytes: meter.bytes, transferredBytes: meter.transferred, totalBytes: meter.totalBytes }
         : {};
-    report?.({
+    reporter?.({
       projectId,
       phase: last.phase,
       current: last.current,
@@ -359,6 +360,7 @@ export function projectTransfer(
     base: ProjectData | undefined,
     direction: "upload" | "download",
     overwrite = false,
+    deleteCloud = true,
   ) {
     if (local.mode === "git")
       return {
@@ -368,11 +370,13 @@ export function projectTransfer(
         conflictPaths: [] as string[],
         overwritePaths: [] as string[],
         overwriteCount: 0,
-        apply: async () => ({ files: [], emptyDirectories: [] }),
+        apply: async () => ({ files: [], emptyDirectories: [], removedFiles: [] as FileRecord[] }),
         downloads: 0,
         uploads: 0,
         removed: 0,
         deletedFiles: 0,
+        cloudDeletes: { files: 0, bytes: 0 },
+        uploadPaths: [] as string[],
         removeExtras: async () => {},
         signature: archive.hash(encode([[], [], []])),
       };
@@ -398,6 +402,10 @@ export function projectTransfer(
     for (const path of cloud.keys()) if (local.accepts(path)) register(path, true);
     for (const path of remote?.emptyDirectories ?? [])
       if (local.accepts(path)) register(path, false);
+    const cloudOnly =
+      deleteCloud && direction === "upload"
+        ? [...cloud.values()].filter((file) => local.accepts(file.path) && !entries.has(file.path))
+        : [];
     const uploads: typeof local.entries = [];
     // For a large upload preview, build the manifest and count missing chunks
     // in a single streaming pass instead of reading changed files twice.
@@ -526,8 +534,13 @@ export function projectTransfer(
       }
       await flush();
       emit();
+      if (direction === "upload") for (const file of cloudOnly) cloud.delete(file.path);
       if (archive.estimate)
-        return { files: [...cloud.values()], emptyDirectories: [...directories].sort() };
+        return {
+          files: [...cloud.values()],
+          emptyDirectories: [...directories].sort(),
+          removedFiles: cloudOnly,
+        };
       for (const path of directories) if (local.accepts(path)) await local.mkdir(path);
       resetTransfer(downloads.reduce((sum, { file }) => sum + file.size, 0));
       for (const [index, { file, previous, overwrite }] of downloads.entries()) {
@@ -536,7 +549,11 @@ export function projectTransfer(
         if (result === "conflict" && !overwrite && (previous || !entries.has(file.path)))
           throw new OssSyncError({ reason: "conflict" });
       }
-      return { files: [...cloud.values()], emptyDirectories: [...directories].sort() };
+      return {
+        files: [...cloud.values()],
+        emptyDirectories: [...directories].sort(),
+        removedFiles: cloudOnly,
+      };
     }
     const affectedPaths = [
       ...extras.map(({ path }) => path),
@@ -559,6 +576,15 @@ export function projectTransfer(
       },
       removed: extras.length + extraDirectories.length,
       deletedFiles: extras.length,
+      get cloudDeletes() {
+        return {
+          files: cloudOnly.length,
+          bytes: cloudOnly.reduce((sum, file) => sum + file.size, 0),
+        };
+      },
+      get uploadPaths() {
+        return uploads.map((entry) => entry.path);
+      },
       async removeExtras() {
         for (const entry of extras) await local.removeFile(entry.path);
         for (const directory of extraDirectories) await local.removeEmptyDirectory(directory);
@@ -583,6 +609,9 @@ export function projectTransfer(
     inspectAttachments,
     downloadAttachments,
     stopTransfer,
+    setReport: (next?: (progress: OssProjectProgress) => void) => {
+      reporter = next;
+    },
     writeNotes: (bytes: Uint8Array) => put(memoryPath, bytes),
   };
 }

@@ -37,7 +37,7 @@ export class OssStoreError extends Schema.TaggedError<OssStoreError>()("OssStore
     "network",
     "response",
   ]),
-  operation: Schema.optionalKey(Schema.Literals(["LIST", "GET", "HEAD", "PUT"])),
+  operation: Schema.optionalKey(Schema.Literals(["LIST", "GET", "HEAD", "PUT", "DELETE"])),
   status: Schema.optionalKey(Schema.Int),
   missingKey: Schema.optionalKey(Schema.Literal(true)),
   transport: Schema.optionalKey(transportCode),
@@ -252,7 +252,7 @@ export function createOssStore(config: Connection, send: typeof fetch = globalTh
   const host = destination(config);
 
   async function requestOnce(
-    method: "GET" | "PUT" | "HEAD",
+    method: "GET" | "PUT" | "HEAD" | "DELETE",
     key: string,
     query: string,
     body?: Uint8Array,
@@ -260,7 +260,9 @@ export function createOssStore(config: Connection, send: typeof fetch = globalTh
     if (!query && (!key || !validPath(prefix + key))) throw new OssStoreError({ code: "config" });
     const path = query ? "" : (prefix + key).split("/").map(encode).join("/");
     const url = `https://${host}/${path}${query ? "?" + query : ""}`;
-    const signal = AbortSignal.timeout(query || method === "HEAD" ? 15_000 : 300_000);
+    const signal = AbortSignal.timeout(
+      query || method === "HEAD" || method === "DELETE" ? 15_000 : 300_000,
+    );
     const operation = query ? "LIST" : method;
     try {
       const response = await send(url, {
@@ -270,7 +272,8 @@ export function createOssStore(config: Connection, send: typeof fetch = globalTh
         headers: sign(config, host, method, path, query, body),
         ...(body && { body: Buffer.from(body.buffer, body.byteOffset, body.byteLength) }),
       });
-      if (response.status !== 200) throw await failure(response, operation);
+      if (response.status !== 200 && !(method === "DELETE" && response.status === 204))
+        throw await failure(response, operation);
       if (method !== "GET") {
         await response.body?.cancel();
         return Buffer.alloc(0);
@@ -340,6 +343,28 @@ export function createOssStore(config: Connection, send: typeof fetch = globalTh
       }
       // An interrupted PUT may already have committed. Leave reconciliation to writeVerified.
       await requestOnce("PUT", key, "", data);
+    },
+    async delete(key: string) {
+      const remove = async () => {
+        try {
+          await requestOnce("DELETE", key, "");
+        } catch (error) {
+          if (isStoreError(error) && error.code === "notFound") return;
+          throw error;
+        }
+      };
+      for (const delay of READ_RETRY_DELAYS_MS) {
+        try {
+          await remove();
+          return;
+        } catch (error) {
+          if (!isStoreError(error) || (error.code !== "network" && error.code !== "timeout"))
+            throw error;
+          // oxlint-disable-next-line effecttsgo/global-timers -- The fetch adapter runs outside the Effect runtime.
+          await new Promise((resolve) => setTimeout(resolve, delay));
+        }
+      }
+      await remove();
     },
   };
 }

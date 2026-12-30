@@ -99,7 +99,6 @@ const scanProject = Effect.fn("OssSync.scan")(function* (
   deps: ProjectDeps,
   state: SyncState,
   target: OssProjectTarget,
-  preview: boolean,
   report?: (progress: OssProjectProgress) => void,
 ) {
   const { projectId, direction } = target;
@@ -115,11 +114,7 @@ const scanProject = Effect.fn("OssSync.scan")(function* (
   if (direction === "download" && !bound && !target.cloudId) return yield* fail("notFound");
   const { config } = state;
   const store = yield* Effect.try({ try: () => deps.store(config), catch: () => fail("config") });
-  const archive = projectArchive(
-    store,
-    config.recoveryKey,
-    preview && direction === "upload" ? "estimate" : "sync",
-  );
+  const archive = projectArchive(store, config.recoveryKey);
   const legacy = createArchive(store, config.recoveryKey);
   const id = bound?.cloudId ?? target.cloudId ?? legacy.streamId("project", projectId);
   if (state.projects.some((p) => p.cloudId === id && p.projectId !== projectId))
@@ -538,6 +533,7 @@ const planProject = Effect.fn("OssSync.plan")(function* (
   deps: ProjectDeps,
   scan: Scanned,
   report?: (progress: OssProjectProgress) => void,
+  options?: { keepCloudFiles?: boolean },
 ) {
   const { bound, head, direction, base, files, transfer } = scan;
   let alreadyUploaded = false;
@@ -648,7 +644,14 @@ const planProject = Effect.fn("OssSync.plan")(function* (
     item: "",
   });
   const filePlan = yield* io(() =>
-    scan.transfer.planFiles(scan.files, scan.remote, scan.base, direction, scan.overwrite),
+    scan.transfer.planFiles(
+      scan.files,
+      scan.remote,
+      scan.base,
+      direction,
+      scan.overwrite,
+      !options?.keepCloudFiles,
+    ),
   );
   return {
     direction,
@@ -666,6 +669,7 @@ type Applied = {
     readonly emptyDirectories: string[];
     readonly attachments?: readonly AttachmentBlob[];
   };
+  readonly removedFiles: readonly ProjectData["files"][number][];
   readonly timestamp: string;
 };
 
@@ -838,7 +842,7 @@ const applyProject = Effect.fn("OssSync.apply")(function* (
     }
     scan.conversations[key] = { threadId, messages: row.messages };
   }
-  const resources = yield* io(() => plan.filePlan.apply());
+  const { removedFiles, ...resources } = yield* io(() => plan.filePlan.apply());
   let attachments = scan.remote?.attachments;
   if (direction === "upload") {
     attachments = yield* io(() =>
@@ -865,6 +869,7 @@ const applyProject = Effect.fn("OssSync.apply")(function* (
       ...resources,
       ...(attachments?.length ? { attachments } : {}),
     },
+    removedFiles,
     timestamp: DateTime.formatIso(yield* DateTime.now),
   };
 });
@@ -994,6 +999,100 @@ const saveLink = Effect.fn("OssSync.saveLink")(function* (
   };
 });
 
+export type PreparedProject = {
+  readonly previewId: string;
+  readonly projectId: ProjectId;
+  readonly scan: Scanned;
+  readonly plan: Plan;
+  readonly inspected: Effect.Success<ReturnType<typeof inspectOverwrite>> | undefined;
+  readonly projectPreview: NonNullable<OssSyncSnapshot["projectPreview"]>;
+};
+
+const estimateUploadBytes = Effect.fn("OssSync.estimateUpload")(function* (
+  deps: ProjectDeps,
+  state: SyncState,
+  scan: Scanned,
+  plan: Plan,
+  report?: (progress: OssProjectProgress) => void,
+) {
+  if (plan.alreadyUploaded) return 0;
+  const uploadPaths = new Set(plan.filePlan.uploadPaths);
+  const archive = projectArchive(deps.store(state.config), state.config.recoveryKey, "estimate");
+  const files = {
+    ...scan.files,
+    entries: scan.files.entries.filter((entry) => uploadPaths.has(entry.path)),
+  };
+  const estimateScan: Scanned = {
+    ...scan,
+    archive,
+    files,
+    transfer: projectTransfer(
+      archive,
+      scan.id,
+      scan.title,
+      report,
+      scan.projectId,
+      deps.attachmentsDir ?? "",
+      scan.direction,
+    ),
+    rows: new Map(scan.rows),
+    conversations: { ...scan.conversations },
+    baselines: new Map(scan.baselines),
+    threadPlans: new Map(scan.threadPlans),
+  };
+  const estimatePlan = yield* planProject(deps, estimateScan, report, { keepCloudFiles: true });
+  yield* io(() => archive.indexObjects(scan.id, scan.title));
+  const applied = yield* applyProject(deps, estimateScan, estimatePlan, report);
+  yield* publishProject(deps, estimateScan, applied, report);
+  return archive.estimate?.bytes ?? 0;
+});
+
+const finishProject = Effect.fn("OssSync.finish")(function* (
+  deps: ProjectDeps,
+  scan: Scanned,
+  plan: Plan,
+  inspected: Effect.Success<ReturnType<typeof inspectOverwrite>> | undefined,
+  projectPreview: NonNullable<OssSyncSnapshot["projectPreview"]>,
+  report?: (progress: OssProjectProgress) => void,
+) {
+  if (plan.alreadyUploaded && scan.head) {
+    for (const key of scan.keys) {
+      if (scan.excluded.has(key)) continue;
+      const row = scan.rows.get(key);
+      const threadId = scan.available.get(key)?.threadId ?? scan.conversations[key]?.threadId;
+      if (row && threadId) scan.conversations[key] = { threadId, messages: row.messages };
+    }
+    const applied: Applied = {
+      downloaded: false,
+      resources: {
+        files: scan.head.data.files,
+        emptyDirectories: [...(scan.head.data.emptyDirectories ?? [])],
+        ...(scan.head.data.attachments?.length ? { attachments: scan.head.data.attachments } : {}),
+      },
+      removedFiles: [],
+      timestamp: DateTime.formatIso(yield* DateTime.now),
+    };
+    const link = yield* saveLink(deps, scan, applied, scan.head.revision);
+    return {
+      projectPreview,
+      result: "unchanged" as const,
+      link,
+      continueThreadId: undefined,
+    };
+  }
+  const applied = yield* applyProject(deps, scan, plan, report, inspected);
+  const published = yield* publishProject(deps, scan, applied, report);
+  if (applied.removedFiles.length)
+    yield* io(() => scan.archive.deleteFileChunks(scan.id, scan.title, applied.removedFiles));
+  const link = yield* saveLink(deps, scan, applied, published.revision);
+  return {
+    projectPreview,
+    result: published.result,
+    link,
+    continueThreadId: applied.continueThreadId,
+  };
+});
+
 export const syncProject = Effect.fn("OssSync.project")(function* (
   deps: ProjectDeps,
   state: SyncState,
@@ -1001,33 +1100,46 @@ export const syncProject = Effect.fn("OssSync.project")(function* (
   preview: boolean,
   report?: (progress: OssProjectProgress) => void,
 ) {
-  const scan = yield* scanProject(deps, state, target, preview, report);
+  const scan = yield* scanProject(deps, state, target, report);
   if (preview && target.confirmLargeProject && target.previewId !== scan.previewId)
-    return yield* fail("conflict");
-  if (!preview && scan.direction === "upload" && target.previewId !== scan.previewId)
     return yield* fail("conflict");
   // Keep the fetch safety gate separate. For uploads, show the size of the
   // incremental payload before authorizing any writes, including the manifest.
   if (scan.files.overLimit && !target.confirmLargeProject) {
     if (!preview) return yield* fail("size");
     const projectPreview = { ...scan.projectPreview, overLimit: scan.files.overLimit };
-    if (scan.direction === "upload" && scan.archive.estimate) {
-      const plan = yield* planProject(deps, scan);
-      if (!plan.alreadyUploaded) {
-        yield* io(() => scan.archive.indexObjects(scan.id, scan.title));
-        const applied = yield* applyProject(deps, scan, plan);
-        yield* publishProject(deps, scan, applied);
-      }
+    if (scan.direction === "upload") {
+      const plan = yield* planProject(deps, scan, report);
+      const uploadBytes = yield* estimateUploadBytes(deps, state, scan, plan, report);
+      const cloudDeletes = plan.filePlan.cloudDeletes;
+      const preparedPreview = {
+        ...projectPreview,
+        pendingFiles: plan.filePlan.uploads,
+        uploadBytes,
+        ...(cloudDeletes.files ? { cloudDeletes } : {}),
+      };
+      const prepared: PreparedProject = {
+        previewId: scan.previewId,
+        projectId: scan.projectId,
+        scan,
+        plan,
+        inspected: undefined,
+        projectPreview: preparedPreview,
+      };
       return {
-        projectPreview: {
-          ...projectPreview,
-          pendingFiles: plan.filePlan.uploads,
-          uploadBytes: scan.archive.estimate.bytes,
-        },
+        projectPreview: preparedPreview,
         result: "ok" as const,
+        prepared,
+        link: undefined,
+        continueThreadId: undefined,
       };
     }
-    return { projectPreview, result: "ok" as const };
+    return {
+      projectPreview,
+      result: "ok" as const,
+      link: undefined,
+      continueThreadId: undefined,
+    };
   }
   const plan = yield* planProject(deps, scan, report);
   const inspected =
@@ -1037,6 +1149,7 @@ export const syncProject = Effect.fn("OssSync.project")(function* (
         encode([scan.previewId, plan.filePlan.signature, inspected.attachmentSignature]),
       )
     : scan.previewId;
+  const cloudDeletes = plan.filePlan.cloudDeletes;
   const projectPreview = {
     ...scan.projectPreview,
     previewId,
@@ -1045,37 +1158,52 @@ export const syncProject = Effect.fn("OssSync.project")(function* (
     conflicts: plan.conflicts,
     pendingFiles: plan.direction === "upload" ? plan.filePlan.uploads : plan.filePlan.downloads,
     ...(plan.filePlan.conflictPaths.length ? { conflictFiles: plan.filePlan.conflictPaths } : {}),
+    ...(cloudDeletes.files ? { cloudDeletes } : {}),
     ...(inspected?.impact ? { overwrite: inspected.impact } : {}),
   };
-  if (preview) return { projectPreview, result: "ok" as const };
+  if (preview) {
+    if (scan.direction === "upload") {
+      const prepared: PreparedProject = {
+        previewId,
+        projectId: scan.projectId,
+        scan,
+        plan,
+        inspected,
+        projectPreview,
+      };
+      return {
+        projectPreview,
+        result: "ok" as const,
+        prepared,
+        link: undefined,
+        continueThreadId: undefined,
+      };
+    }
+    return {
+      projectPreview,
+      result: "ok" as const,
+      link: undefined,
+      continueThreadId: undefined,
+    };
+  }
+  if (scan.direction === "upload" && cloudDeletes.files > 0 && !target.confirmCloudDelete)
+    return yield* fail("cloudDelete");
   if (target.previewId !== previewId) return yield* fail("conflict");
   if (inspected?.impact && !target.confirmOverwrite) return yield* fail("overwrite");
-  if (plan.alreadyUploaded && scan.head) {
-    for (const key of scan.keys) {
-      if (scan.excluded.has(key)) continue;
-      const row = scan.rows.get(key);
-      const threadId = scan.available.get(key)?.threadId ?? scan.conversations[key]?.threadId;
-      if (row && threadId) scan.conversations[key] = { threadId, messages: row.messages };
-    }
-    const applied = {
-      downloaded: false,
-      resources: {
-        files: scan.head.data.files,
-        emptyDirectories: [...(scan.head.data.emptyDirectories ?? [])],
-        ...(scan.head.data.attachments?.length ? { attachments: scan.head.data.attachments } : {}),
-      },
-      timestamp: DateTime.formatIso(yield* DateTime.now),
-    };
-    const link = yield* saveLink(deps, scan, applied, scan.head.revision);
-    return { projectPreview, result: "unchanged" as const, link };
-  }
-  const applied = yield* applyProject(deps, scan, plan, report, inspected);
-  const published = yield* publishProject(deps, scan, applied, report);
-  const link = yield* saveLink(deps, scan, applied, published.revision);
-  return {
-    projectPreview,
-    result: published.result,
-    link,
-    continueThreadId: applied.continueThreadId,
-  };
+  return yield* finishProject(deps, scan, plan, inspected, projectPreview, report);
+});
+
+export const executePreparedProject = Effect.fn("OssSync.executePrepared")(function* (
+  deps: ProjectDeps,
+  prepared: PreparedProject,
+  target: OssProjectTarget,
+  report?: (progress: OssProjectProgress) => void,
+) {
+  const { scan, plan, inspected, projectPreview } = prepared;
+  scan.transfer.setReport(report);
+  if (scan.files.overLimit && !target.confirmLargeProject) return yield* fail("size");
+  if (plan.filePlan.cloudDeletes.files > 0 && !target.confirmCloudDelete)
+    return yield* fail("cloudDelete");
+  if (inspected?.impact && !target.confirmOverwrite) return yield* fail("overwrite");
+  return yield* finishProject(deps, scan, plan, inspected, projectPreview, report);
 });

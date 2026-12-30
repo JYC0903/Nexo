@@ -557,6 +557,43 @@ it("selects all local projects and syncs them one after another", async () => {
   expect(text.match(/Uploaded to OSS\./g)).toHaveLength(2);
 });
 
+it("shows only the cloud deletion size and confirms it before uploading", async () => {
+  const deleting = {
+    ...projectPreview,
+    mode: "full" as const,
+    cloudDeletes: { files: 2, bytes: 2 * 1024 ** 3 },
+  };
+  using rpc = vi
+    .spyOn(ossSync, "run")
+    .mockReturnValueOnce(success())
+    .mockReturnValueOnce(success({ projectPreview: deleting }))
+    .mockReturnValueOnce(success({ projectPreview: deleting, result: "uploaded" }));
+  await using screen = await render(settings());
+  const button = (name: string) => screen.getByRole("button", { name, exact: true });
+  await screen.getByRole("checkbox", { name: "Office" }).click();
+  await button("Upload selected projects (1)").click();
+  const dialog = page.getByRole("alertdialog");
+  await expect.element(dialog).toBeVisible();
+  expect(dialog.element().textContent).toContain(
+    "Files missing locally will also be deleted from the cloud: 2.00 GB",
+  );
+  await page.getByRole("button", { name: "Confirm" }).click();
+  await expect
+    .poll(() =>
+      rpc.mock.calls.map((call) => call[1].input).find((input) => input.type === "projectSync"),
+    )
+    .toEqual({
+      type: "projectSync",
+      target: {
+        projectId,
+        mode: "full",
+        direction: "upload",
+        previewId: deleting.previewId,
+        confirmCloudDelete: true,
+      },
+    });
+});
+
 it.each([390, 1280])(
   "shows a zero-byte upload instead of the local project size at %i px",
   async (width) => {

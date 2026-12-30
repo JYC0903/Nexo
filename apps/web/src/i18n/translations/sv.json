@@ -3,6 +3,7 @@
   "8ff56ca5e2b4b678": ["Källdator: ", ["device"]],
   "046951bededd6a0b": ["Git: ", ["git"]],
   "3f30ac47f0b81627": ["Väntande filer ", ["pending"]],
+  "4f46a894216c3f44": ["Files missing locally will also be deleted from the cloud: ", ["size"]],
   "daaab48f0e2e84d0": "Lokala Git-grenar, commits eller lokala ändringar skiljer sig från molnkopian. Granska dem med Git.",
   "a880463be8ca5036": ["Konfliktkopior: ", ["files"]],
   "ee3c5f2d6a7afe74": "Den här datorn har ändringar som inte har laddats upp. Ladda upp dem först under ”Lokala projekt” eller kasta dem innan du hämtar.",
@@ -23693,5 +23694,6 @@
   "47a0e4da58551ef9": "Konversation i ett arbetsflöde",
   "2e129e752b18faf4": "Konversationen har överförts eller överförs nu",
   "82914f58ccb5416f": "Konversationen kan inte synkroniseras",
-  "2ed8e1b8b058f449": "Överhoppade konversationer"
+  "2ed8e1b8b058f449": "Överhoppade konversationer",
+  "ca49b14b8bf43043": "Run the upload check again and confirm the cloud files to delete."
 }
