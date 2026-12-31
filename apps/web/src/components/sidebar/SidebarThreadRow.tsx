@@ -1838,9 +1838,11 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     const outline = variant === "outline";
     const multiline = variant === "folder-multiline" || outline;
     const inFolder = variant === "folder" || multiline;
-    // content-visibility clips a box's contents to that box, and an outline row's connector crosses
-    // the 1px gap above the row. So an outline row skips its surface, not the whole item. The hint
-    // sizes the content box, so the surface's hint leaves out its own block padding.
+    const folderTree = !outline && inFolder;
+    const hasTreeRail = outline || folderTree;
+    // content-visibility clips a box's contents to that box, and tree connectors cross
+    // the 1px gap above the row. So rows with a tree rail skip their surface, not the whole item.
+    // The hint sizes the content box, so the surface's hint leaves out its own block padding.
     const skipOffscreenClassName = cn(
       "[content-visibility:auto]",
       metaLine !== null && multiline
@@ -1867,11 +1869,12 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
         {...(fileDropHandlers ?? {})}
         className={cn(
           "list-none",
-          !outline && skipOffscreenClassName,
+          !hasTreeRail && skipOffscreenClassName,
           sortable?.isDragging && "relative z-20",
           props.followsGroupDrag && "z-20 bg-sidebar",
           // A dragged row sits at the depth the drop gives it.
           (props.dragInGroup ?? outline) && "ps-5",
+          folderTree && "relative ps-7",
           outline && "relative",
           // A thread dragged on its own can land in another group, so it drops its tint.
           outline &&
@@ -1889,6 +1892,8 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
           // translucent lines add up there. It ends at the row surface.
           <span
             aria-hidden
+            data-sidebar-tree-rail=""
+            data-active-group={props.activeGroup ? "" : undefined}
             className={cn(
               "pointer-events-none absolute start-3 -top-px bottom-0 w-2",
               "text-sidebar-foreground",
@@ -1899,6 +1904,22 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
               <span className="absolute inset-y-0 start-0 w-px bg-current" />
             )}
             {/* Meets the middle of the title line at any interface font size. */}
+            <span className="absolute start-0 top-0 h-[calc(--spacing(4.5)+1px)] w-full rounded-es border-s border-b border-current" />
+          </span>
+        ) : folderTree ? (
+          <span
+            aria-hidden
+            data-sidebar-tree-rail=""
+            data-active-group={props.activeGroup ? "" : undefined}
+            className={cn(
+              "pointer-events-none absolute start-[calc(var(--sidebar-row-content-inset)+0.5rem)] -top-px bottom-0 w-2.5",
+              "text-sidebar-foreground",
+              props.activeGroup ? "opacity-35" : "opacity-15",
+            )}
+          >
+            {props.lastInGroup ? null : (
+              <span className="absolute inset-y-0 start-0 w-px bg-current" />
+            )}
             <span className="absolute start-0 top-0 h-[calc(--spacing(4.5)+1px)] w-full rounded-es border-s border-b border-current" />
           </span>
         ) : null}
@@ -1924,12 +1945,12 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
               aria-busy={isRegeneratingTitle || undefined}
               className={cn(
                 rowSurfaceClassName,
-                outline && skipOffscreenClassName,
+                hasTreeRail && skipOffscreenClassName,
                 multiline
                   ? "flex flex-col justify-center px-2.5 py-1.5"
                   : "flex h-9 items-center gap-2.5 px-2.5",
-                // Lines titles up with the folder name, past its chevron and icon.
-                outline ? "ps-3" : inFolder && "ps-9",
+                // Lines titles up with the folder name, past the tree rail.
+                outline ? "ps-3" : inFolder && "ps-2",
               )}
               onClick={handleClick}
               onPointerEnter={intentPrefetch.onPointerEnter}

@@ -3851,6 +3851,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                       section: SidebarSection,
                       // The tree row of the project folder this row sits in.
                       folderRow?: string,
+                      folderTree?: {
+                        readonly lastInFolder: boolean;
+                        readonly activeFolder: boolean;
+                      },
                     ) => {
                       const threadKey = scopedThreadKey(
                         scopeThreadRef(thread.environmentId, thread.id),
@@ -3880,7 +3884,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           thread={thread}
                           variant={rowVariant}
                           lastInGroup={
-                            outline?.collapsed === true || outline?.members.at(-1) === thread
+                            outline
+                              ? outline.collapsed === true || outline.members.at(-1) === thread
+                              : (folderTree?.lastInFolder ?? false)
                           }
                           followsGroupDrag={outline !== undefined && outline === draggedOutline}
                           dragInGroup={
@@ -3889,7 +3895,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                 dragState.targetGroup !== null
                               : null
                           }
-                          activeGroup={outline?.active}
+                          activeGroup={outline ? outline.active : folderTree?.activeFolder}
                           groupTint={
                             groupTintEnabled ? groupIconColor(outline?.group.icon) : undefined
                           }
@@ -4095,6 +4101,15 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                         for (const folder of projectFolders) {
                           const folderRow = sidebarFolderRowId(folder.group.projectKey);
                           const showMore = !folder.collapsed && folder.hiddenThreads.length > 0;
+                          const hasMoreRow = showMore || folder.canShowLess;
+                          const activeFolder =
+                            routeRowThreadKey !== null &&
+                            (folder.threads.some(
+                              (thread) => threadShellKey(thread) === routeRowThreadKey,
+                            ) ||
+                              folder.hiddenThreads.some(
+                                (thread) => threadShellKey(thread) === routeRowThreadKey,
+                              ));
                           items.push(
                             <SidebarProjectFolderHeader
                               key={`project-folder:${folder.group.projectKey}`}
@@ -4109,18 +4124,34 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                               onContextMenu={handleProjectFolderContextMenu}
                             />,
                           );
-                          for (const thread of folder.threads) {
+                          folder.threads.forEach((thread, index) => {
                             const section = settledThreadKeys.has(threadShellKey(thread))
                               ? "settled"
                               : "active";
-                            items.push(renderThreadRow(thread, section, folderRow));
-                          }
-                          if (showMore || folder.canShowLess) {
+                            items.push(
+                              renderThreadRow(thread, section, folderRow, {
+                                lastInFolder: !hasMoreRow && index === folder.threads.length - 1,
+                                activeFolder,
+                              }),
+                            );
+                          });
+                          if (hasMoreRow) {
                             items.push(
                               <li
                                 key={`project-folder-more:${folder.group.projectKey}`}
-                                className="list-none"
+                                className="relative list-none ps-7"
                               >
+                                <span
+                                  aria-hidden
+                                  data-sidebar-tree-rail=""
+                                  data-active-group={activeFolder ? "" : undefined}
+                                  className={cn(
+                                    "pointer-events-none absolute start-[calc(var(--sidebar-row-content-inset)+0.5rem)] -top-px bottom-0 w-2.5 text-sidebar-foreground",
+                                    activeFolder ? "opacity-35" : "opacity-15",
+                                  )}
+                                >
+                                  <span className="absolute start-0 top-0 h-[calc(--spacing(4.5)+1px)] w-full rounded-es border-s border-b border-current" />
+                                </span>
                                 <button
                                   type="button"
                                   data-sidebar-row={`${folderRow}:more`}
@@ -4128,7 +4159,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                   onClick={() =>
                                     toggleProjectFolderShowAll(folder.group.projectKey)
                                   }
-                                  className={REVEAL_ROW_CLASS_NAME}
+                                  className={cn(REVEAL_ROW_CLASS_NAME, "ps-2")}
                                 >
                                   <ChevronDownIcon
                                     aria-hidden

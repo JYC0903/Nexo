@@ -745,6 +745,51 @@ describe("sidebar settled pagination", () => {
     expect(screen.container.querySelectorAll("[data-thread-item]")).toHaveLength(1);
   });
 
+  it("renders project-folder tree rails and terminates at the last row or reveal button", async () => {
+    using stack = new DisposableStack();
+    const previousSettings = getClientSettings();
+    stack.defer(() => __setClientSettingsForTests(previousSettings));
+    __setClientSettingsForTests(DEFAULT_CLIENT_SETTINGS);
+    const alpha = project("alpha");
+    const beta = project("beta");
+    const alphaThreads = [1, 2].map((index) =>
+      makeThreadFixture({
+        environmentId: alpha.environmentId,
+        projectId: alpha.id,
+        id: ThreadId.make(`alpha-${index}`),
+        title: `Alpha thread ${index}`,
+        updatedAt: `2026-01-1${3 - index}T00:00:00.000Z`,
+      }),
+    );
+    const betaThreads = Array.from({ length: 6 }, (_, index) =>
+      makeThreadFixture({
+        environmentId: beta.environmentId,
+        projectId: beta.id,
+        id: ThreadId.make(`beta-${index + 1}`),
+        title: `Beta thread ${index + 1}`,
+        updatedAt: `2026-01-0${6 - index}T00:00:00.000Z`,
+      }),
+    );
+    vi.mocked(useProjects).mockReturnValue([alpha, beta]);
+    vi.mocked(useQuietThreadShells).mockReturnValue([...alphaThreads, ...betaThreads]);
+    vi.mocked(useServerConfigs).mockReturnValue(
+      new Map([
+        [alpha.environmentId, { scratchWorkspaceRoot: null } as unknown as EnvironmentServerConfig],
+      ]),
+    );
+    await using screen = await render(
+      <SidebarProvider>
+        <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+      </SidebarProvider>,
+    );
+    const rails = Array.from(
+      screen.container.querySelectorAll<HTMLElement>("[data-sidebar-tree-rail]"),
+    );
+    // Alpha (newer, 2 threads): non-last has 2 spans, last has 1.
+    // Beta (5 visible threads + "Show 1 more"): 5 threads have 2 spans, reveal button has 1.
+    expect(rails.map((rail) => rail.children.length)).toEqual([2, 1, 2, 2, 2, 2, 2, 1]);
+  });
+
   it("retries a failed page without revealing another one", async () => {
     // Threads below `loaded` are listed; a page past them fails while `failing` is set.
     let loaded = 0;
