@@ -533,7 +533,6 @@ const planProject = Effect.fn("OssSync.plan")(function* (
   deps: ProjectDeps,
   scan: Scanned,
   report?: (progress: OssProjectProgress) => void,
-  options?: { keepCloudFiles?: boolean },
 ) {
   const { bound, head, direction, base, files, transfer } = scan;
   let alreadyUploaded = false;
@@ -643,16 +642,7 @@ const planProject = Effect.fn("OssSync.plan")(function* (
     total: 0,
     item: "",
   });
-  const filePlan = yield* io(() =>
-    scan.transfer.planFiles(
-      scan.files,
-      scan.remote,
-      scan.base,
-      direction,
-      scan.overwrite,
-      !options?.keepCloudFiles,
-    ),
-  );
+  const filePlan = yield* io(() => transfer.planFiles(files, scan.remote, base, scan.overwrite));
   return {
     direction,
     filePlan,
@@ -842,7 +832,7 @@ const applyProject = Effect.fn("OssSync.apply")(function* (
     }
     scan.conversations[key] = { threadId, messages: row.messages };
   }
-  const { removedFiles, ...resources } = yield* io(() => plan.filePlan.apply());
+  const { removedFiles, ...resources } = yield* io(() => scan.transfer.applyFiles(plan.filePlan));
   let attachments = scan.remote?.attachments;
   if (direction === "upload") {
     attachments = yield* io(() =>
@@ -1016,16 +1006,10 @@ const estimateUploadBytes = Effect.fn("OssSync.estimateUpload")(function* (
   report?: (progress: OssProjectProgress) => void,
 ) {
   if (plan.alreadyUploaded) return 0;
-  const uploadPaths = new Set(plan.filePlan.uploadPaths);
   const archive = projectArchive(deps.store(state.config), state.config.recoveryKey, "estimate");
-  const files = {
-    ...scan.files,
-    entries: scan.files.entries.filter((entry) => uploadPaths.has(entry.path)),
-  };
   const estimateScan: Scanned = {
     ...scan,
     archive,
-    files,
     transfer: projectTransfer(
       archive,
       scan.id,
@@ -1040,9 +1024,8 @@ const estimateUploadBytes = Effect.fn("OssSync.estimateUpload")(function* (
     baselines: new Map(scan.baselines),
     threadPlans: new Map(scan.threadPlans),
   };
-  const estimatePlan = yield* planProject(deps, estimateScan, report, { keepCloudFiles: true });
   yield* io(() => archive.indexObjects(scan.id, scan.title));
-  const applied = yield* applyProject(deps, estimateScan, estimatePlan, report);
+  const applied = yield* applyProject(deps, estimateScan, plan, report);
   yield* publishProject(deps, estimateScan, applied, report);
   return archive.estimate?.bytes ?? 0;
 });

@@ -102,7 +102,7 @@ describe("ProjectArchive", () => {
       ["Notes/草稿", "notes/发布"],
     ]) {
       await expect(archive.publish({ ...first, emptyDirectories })).rejects.toMatchObject({
-        reason: "response",
+        reason: "invalid",
       });
     }
     expect(await archive.list()).toEqual([]);

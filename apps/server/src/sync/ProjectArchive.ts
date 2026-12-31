@@ -85,7 +85,7 @@ function relative(path: string) {
   );
 }
 
-function validate(data: ProjectData) {
+function isValidManifest(data: ProjectData) {
   if (
     !isData(data) ||
     new Set(data.threads.map((t) => t.id)).size !== data.threads.length ||
@@ -106,24 +106,25 @@ function validate(data: ProjectData) {
       (new Set(data.attachments.map((a) => a.id)).size !== data.attachments.length ||
         data.attachments.some((a) => a.chunks.length !== Math.ceil(a.size / (8 * 1024 * 1024)))))
   )
-    throw invalid();
+    return false;
 
   const paths = [...data.files.map((file) => file.path), ...(data.emptyDirectories ?? [])].map(
     (path) => path.normalize(),
   );
   const leaves = new Set(paths.map((path) => path.toUpperCase()));
-  if (paths.length !== leaves.size) throw invalid();
+  if (paths.length !== leaves.size) return false;
   const parents = new Map<string, string>();
   for (const path of paths) {
-    if (!relative(path)) throw invalid();
+    if (!relative(path)) return false;
     for (let i = path.indexOf("/"); i >= 0; i = path.indexOf("/", i + 1)) {
       const parent = path.slice(0, i);
       const folded = parent.toUpperCase();
       const other = parents.get(folded);
-      if (leaves.has(folded) || (other !== undefined && other !== parent)) throw invalid();
+      if (leaves.has(folded) || (other !== undefined && other !== parent)) return false;
       parents.set(folded, parent);
     }
   }
+  return true;
 }
 
 export function projectArchive(
@@ -280,8 +281,7 @@ export function projectArchive(
     const manifest = decode(content.toString());
     if (Option.isNone(manifest) || manifest.value.parent !== parent) throw invalid();
     const { data } = manifest.value;
-    validate(data);
-    if (directory(data.id, data.title) !== dir) throw invalid();
+    if (!isValidManifest(data) || directory(data.id, data.title) !== dir) throw invalid();
     return discarded ? { revision: selected, data, discarded } : { revision: selected, data };
   }
 
@@ -305,7 +305,7 @@ export function projectArchive(
   }
 
   async function publish(data: ProjectData, parent?: string): Promise<ProjectHead> {
-    validate(data);
+    if (!isValidManifest(data)) throw new OssSyncError({ reason: "invalid" });
     const previous = parent ?? root;
     const content = Buffer.from(JSON.stringify({ version: 2, parent: previous, data }));
     const revision = hash(content);

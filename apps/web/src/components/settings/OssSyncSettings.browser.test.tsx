@@ -568,7 +568,12 @@ it("shows only the cloud deletion size and confirms it before uploading", async 
     .mockReturnValueOnce(success())
     .mockReturnValueOnce(success({ projectPreview: deleting }))
     .mockReturnValueOnce(success({ projectPreview: deleting, result: "uploaded" }));
-  await using screen = await render(settings());
+  await using screen = await render(
+    <>
+      {settings()}
+      <ConfirmDialogHost />
+    </>,
+  );
   const button = (name: string) => screen.getByRole("button", { name, exact: true });
   await screen.getByRole("checkbox", { name: "Office" }).click();
   await button("Upload selected projects (1)").click();
@@ -577,21 +582,19 @@ it("shows only the cloud deletion size and confirms it before uploading", async 
   expect(dialog.element().textContent).toContain(
     "Files missing locally will also be deleted from the cloud: 2.00 GB",
   );
-  await page.getByRole("button", { name: "Confirm" }).click();
-  await expect
-    .poll(() =>
-      rpc.mock.calls.map((call) => call[1].input).find((input) => input.type === "projectSync"),
-    )
-    .toEqual({
-      type: "projectSync",
-      target: {
-        projectId,
-        mode: "full",
-        direction: "upload",
-        previewId: deleting.previewId,
-        confirmCloudDelete: true,
-      },
-    });
+  expect(rpc.mock.calls.some((call) => call[1].input.type === "projectSync")).toBe(false);
+  await dialog.getByRole("button", { name: "Confirm" }).click();
+  await expect.element(button("Done")).toBeVisible();
+  expect(rpc.mock.calls.at(-1)?.[1].input).toEqual({
+    type: "projectSync",
+    target: {
+      projectId,
+      mode: "full",
+      direction: "upload",
+      previewId: deleting.previewId,
+      confirmCloudDelete: true,
+    },
+  });
 });
 
 it.each([390, 1280])(
@@ -635,6 +638,7 @@ it("skips only the cancelled large project and confirms the next preview separat
     bytes: 4595615007,
     pendingFiles: 2,
     uploadBytes: 1536,
+    cloudDeletes: { files: 1, bytes: 4 },
     overLimit: {
       files: { actual: 5775, limit: 4096 },
       bytes: { actual: 4595615007, limit: 512 * 1024 ** 2 },
@@ -661,6 +665,9 @@ it("skips only the cancelled large project and confirms the next preview separat
   expect(dialog.element().textContent).not.toMatch(/5775|4\.28 GiB|512 MiB/);
   await dialog.getByRole("button", { name: "Cancel" }).click();
   await expect.element(dialog.getByRole("heading", { name: /Office/ })).toBeVisible();
+  expect(dialog.element().textContent).toContain(
+    "Files missing locally will also be deleted from the cloud: 4 B",
+  );
   expect(rpc.mock.calls.map((call) => call[1].input.type)).toEqual([
     "status",
     "projectPreview",
@@ -677,6 +684,7 @@ it("skips only the cancelled large project and confirms the next preview separat
       mode: "full",
       previewId: large.previewId,
       confirmLargeProject: true,
+      confirmCloudDelete: true,
     },
   });
   await expect.element(screen.getByRole("checkbox", { name: "Home" })).toBeChecked();

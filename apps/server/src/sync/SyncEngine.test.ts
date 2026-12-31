@@ -12,6 +12,7 @@ import * as Stream from "effect/Stream";
 import { manageMemory } from "../memory/MemoryStore.ts";
 import * as Sqlite from "../persistence/Sqlite.ts";
 import { OssStoreError } from "./OssStore.ts";
+import { projectArchive } from "./ProjectArchive.ts";
 import { type ArchiveStore, type SyncMessage } from "./SyncArchive.ts";
 import { Context } from "effect";
 import { makeEngine } from "./SyncEngine.ts";
@@ -206,7 +207,7 @@ it.effect(
   "estimates only missing objects for large uploads, with no writes before confirmation",
   () =>
     Effect.gen(function* () {
-      const { a, objects, fs } = yield* setup;
+      const { a, objects, fs, store } = yield* setup;
       const path = yield* Path.Path;
       yield* a.save;
       const limit = 512 * 1024 ** 2;
@@ -250,12 +251,41 @@ it.effect(
         projectId: a.projectId,
         action: { type: "create", scope: "project", text: "Weekly reports", pinned: true },
       });
+      const folder = path.join(a.workspace.root, "reports");
+      const lastFile = path.join(folder, "last.txt");
+      yield* fs.makeDirectory(folder);
+      yield* fs.writeFileString(lastFile, "last");
       const incremental = (yield* a.preview("upload")).projectPreview!;
-      assert.equal(incremental.pendingFiles, 1);
+      assert.equal(incremental.pendingFiles, 2);
       assert.isBelow(incremental.uploadBytes!, 16 * 1024);
       assert.equal(stored(), before);
       yield* upload(incremental.previewId);
       assert.equal(stored() - before, incremental.uploadBytes);
+
+      yield* fs.remove(lastFile);
+      const existing = new Set(objects.keys());
+      const deletion = (yield* a.preview("upload")).projectPreview!;
+      assert.equal(deletion.pendingFiles, 0);
+      assert.deepEqual(deletion.cloudDeletes, { files: 1, bytes: 4 });
+      assert.isAbove(deletion.uploadBytes!, 0);
+      assert.equal((yield* Effect.flip(upload(deletion.previewId))).reason, "cloudDelete");
+      assert.deepEqual(new Set(objects.keys()), existing);
+      const confirmedDeletion = yield* a.run({
+        type: "projectSync",
+        target: { ...confirmed, previewId: deletion.previewId, confirmCloudDelete: true },
+      });
+      const added = [...objects].filter(([key]) => !existing.has(key));
+      assert.lengthOf(added, 1);
+      assert.equal(added[0]![1].byteLength, deletion.uploadBytes);
+      const archive = projectArchive(store, config.recoveryKey);
+      const cloudId = confirmedDeletion.projectBindings![0]!.cloudId;
+      const { data } = yield* Effect.promise(() => archive.load(cloudId));
+      assert.deepEqual(data.emptyDirectories, ["reports"]);
+      assert.deepEqual(
+        data.files.map((entry) => entry.path),
+        ["blocks.bin"],
+      );
+      assert.equal((yield* a.preview("upload")).projectPreview?.uploadBytes, 0);
     }).pipe(Effect.provide(layer)),
 );
 
