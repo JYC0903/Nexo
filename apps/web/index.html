@@ -52,6 +52,20 @@
         // Keep this small boot-time copy in sync with the built-in palettes so
         // the selected theme is visible before the app has mounted.
         const BUILT_IN_THEME_PALETTES = {
+          twilight: {
+            light: {
+              background: "oklch(0.973048 0.006996 268.548)",
+              foreground: "oklch(0.242579 0.040385 259.302)",
+              accent: "oklch(0.499239 0.174242 284.851)",
+              chrome: "oklch(0.973048 0.006996 268.548)",
+            },
+            dark: {
+              background: "oklch(0.195713 0.028523 262.303)",
+              foreground: "oklch(0.959672 0.011994 259.823)",
+              accent: "oklch(0.673208 0.166942 287.361)",
+              chrome: "oklch(0.189031 0.028096 255.886)",
+            },
+          },
           "t3-chat": {
             light: {
               background: "oklch(0.982446 0.010114 325.653)",
@@ -133,6 +147,7 @@
           "system",
           "light",
           "dark",
+          "twilight",
           "t3-chat",
           "grove",
           "ocean",
